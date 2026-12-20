@@ -1,0 +1,6 @@
+# Keep the image context small and the build reproducible.
+target/
+.env
+.env.testing
+tests/
+*.log

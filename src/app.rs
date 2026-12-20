@@ -1,0 +1,34 @@
+use laravel::foundation::ApplicationBuilder;
+use laravel::{Application, inertia};
+
+use crate::http::middleware::HandleInertiaRequests;
+use crate::routes;
+
+pub fn configure() -> ApplicationBuilder {
+    Application::configure()
+        .with_config(crate::config::register)
+        .with_services(|app| {
+            // The bearer-token guard the backoffice routes authenticate with.
+            app.singleton(|_| async { Ok::<_, laravel::Error>(crate::http::sanctum_guard::SanctumGuard) });
+            // The Redis queue with the PHP app's key layout and payloads, so
+            // both apps share one queue during the cutover.
+            crate::queue::register(app);
+        })
+        .with_commands(|commands, _| {
+            commands.add::<crate::console::prune_expired_tokens::PruneExpiredTokens>();
+        })
+        .with_routing(|routing, _| {
+            routing.web(routes::web::routes).api(routes::api::routes).health("/up");
+        })
+        .with_middleware(|middleware, _| {
+            // Answer preflight requests and add the headers of `config/cors.php`.
+            middleware.global.append(laravel::http::middleware::HandleCors::default());
+            middleware.web(|web| {
+                web.append(inertia::middleware(HandleInertiaRequests));
+            });
+        })
+}
+
+pub fn create() -> Application {
+    configure().create()
+}
