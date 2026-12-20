@@ -17,7 +17,7 @@ hanya bila kriteria selesainya di `PLAN.md` terpenuhi.
 ## Hasil Verifikasi Terakhir
 
 ```text
-cargo test                          # 324 test lulus, 0 gagal
+cargo test                          # 325 test lulus, 0 gagal
 cargo clippy --all-targets -- -D warnings   # bersih
 ```
 
@@ -419,3 +419,16 @@ tipe model tidak lagi menumpang di file service/repository.
 - [x] `repository_payload` (model response payment repository) dipindah dari
       `http/controllers/admin/helpers.rs` ke
       `models/response/payment/payment_repository_response.rs`.
+
+## Sesi Lanjutan - Perintah queue:* di Tabel failed_jobs PHP
+
+- [x] **Bug: `queue:failed`/`queue:retry` gagal** karena perintah bawaan framework
+      membaca kolom `job_id`/`error`, sedangkan tabel `failed_jobs` PHP memakai
+      `uuid`/`exception`. Perintah Rust sendiri (`console/queue_{failed,retry,forget,flush}.rs`)
+      didaftarkan dan menggantikan perintah bawaan (registrasi dengan nama sama
+      menimpa yang lama): list, retry (payload didorong kembali, attempts 0),
+      forget, dan flush (`--hours`), semua lewat `QueueMonitorService`.
+- [x] `QueueMonitorService::flush_failed_jobs` kini mengembalikan jumlah baris
+      terhapus (dipakai pesan perintah).
+- [x] Diverifikasi langsung: `queue:forget probe-uuid-2`, `queue:retry probe-uuid-1`
+      (job masuk Redis dengan `attempts: 0`).

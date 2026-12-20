@@ -16,6 +16,12 @@ pub fn configure() -> ApplicationBuilder {
         })
         .with_commands(|commands, _| {
             commands.add::<crate::console::prune_expired_tokens::PruneExpiredTokens>();
+            // The framework's queue:* commands read `job_id`/`error` columns,
+            // but the shared PHP `failed_jobs` table has `uuid`/`exception`.
+            commands.add::<crate::console::queue_failed::QueueFailed>();
+            commands.add::<crate::console::queue_flush::QueueFlush>();
+            commands.add::<crate::console::queue_forget::QueueForget>();
+            commands.add::<crate::console::queue_retry::QueueRetry>();
         })
         .with_routing(|routing, _| {
             routing.web(routes::web::routes).api(routes::api::routes).health("/up");

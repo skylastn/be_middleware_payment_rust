@@ -100,7 +100,7 @@ pub async fn forget_failed_job(Params(id): Params<String>) -> Response {
 }
 
 pub async fn flush_failed_jobs() -> Response {
-    match QueueMonitorService::flush_failed_jobs().await {
+    match QueueMonitorService::flush_failed_jobs().await.map(drop) {
         Ok(()) => ApiResponse::success(
             serde_json::json!({"success": true, "message": "All failed jobs flushed"}),
             "All failed jobs flushed",

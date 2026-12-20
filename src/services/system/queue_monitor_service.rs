@@ -302,10 +302,8 @@ impl QueueMonitorService {
     }
 
     /// Delete every failed job.
-    pub async fn flush_failed_jobs() -> laravel::Result<()> {
-        laravel::db::table("failed_jobs").delete().await?;
-
-        Ok(())
+    pub async fn flush_failed_jobs() -> laravel::Result<u64> {
+        laravel::db::table("failed_jobs").delete().await
     }
 }
 

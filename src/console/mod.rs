@@ -3,6 +3,10 @@
 use laravel::schedule::{self, Schedule};
 
 pub mod prune_expired_tokens;
+pub mod queue_failed;
+pub mod queue_flush;
+pub mod queue_forget;
+pub mod queue_retry;
 
 use crate::models::PersonalAccessToken;
 

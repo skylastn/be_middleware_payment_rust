@@ -220,3 +220,30 @@ async fn failed_jobs_are_addressed_by_id_or_uuid(_app: Application) -> laravel::
 
     Ok(())
 }
+
+/// The console `queue:*` commands read the PHP `failed_jobs` table
+/// (`uuid`/`exception`), not the framework's `job_id`/`error` columns.
+#[laravel::test]
+async fn the_queue_commands_read_the_php_failed_jobs_table(_app: Application) -> laravel::Result<()> {
+    let uuid = format!("cmd-{}", app::support::FormatHelper::random_string(12));
+    laravel::db::table("failed_jobs")
+        .insert(laravel::db::values! {
+            "uuid": uuid.clone(),
+            "connection": "redis",
+            "queue": "default",
+            "payload": "{}",
+            "exception": "RuntimeException: command probe",
+        })
+        .await?;
+
+    // Listed by the monitor the commands use.
+    let rows = QueueMonitorService::failed_jobs(Some(&uuid), 20, 1).await?;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].uuid, uuid);
+
+    // Forgotten by uuid, as `queue:forget` does.
+    QueueMonitorService::forget_failed_job(&uuid).await?;
+    assert!(QueueMonitorService::failed_jobs(Some(&uuid), 20, 1).await?.is_empty());
+
+    Ok(())
+}
