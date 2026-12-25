@@ -254,25 +254,35 @@ fn apply_order_filters<M>(
         query = query.filter(laravel::db::col("created_at").le(timestamp));
     }
 
+    let postgres = laravel::db::default_connection()
+        .map(|connection| connection.driver() == laravel::db::Driver::Postgres)
+        .unwrap_or(false);
+    let time_cond = |op: &'static str, value: &str| {
+        let value = value.to_owned();
+        match (postgres, op) {
+            (true, ">=") => laravel::db::raw!("CAST(created_at AS TIME) >= CAST({value} AS TIME)"),
+            (true, _) => laravel::db::raw!("CAST(created_at AS TIME) <= CAST({value} AS TIME)"),
+            (false, ">=") => laravel::db::raw!("TIME(created_at) >= {value}"),
+            (false, _) => laravel::db::raw!("TIME(created_at) <= {value}"),
+        }
+    };
+
     let (start, end) = filters.time_window();
     match (start, end) {
         (Some(start), Some(end)) if start <= end => {
             query = query
-                .filter(laravel::db::raw!("TIME(created_at) >= {start}"))
-                .filter(laravel::db::raw!("TIME(created_at) <= {end}"));
+                .filter(time_cond(">=", &start))
+                .filter(time_cond("<=", &end));
         }
         (Some(start), Some(end)) => {
             // A reversed window matches either side, as the PHP query does.
-            query = query.filter(
-                laravel::db::raw!("TIME(created_at) >= {start}")
-                    | laravel::db::raw!("TIME(created_at) <= {end}"),
-            );
+            query = query.filter(time_cond(">=", &start) | time_cond("<=", &end));
         }
         (Some(start), None) => {
-            query = query.filter(laravel::db::raw!("TIME(created_at) >= {start}"));
+            query = query.filter(time_cond(">=", &start));
         }
         (None, Some(end)) => {
-            query = query.filter(laravel::db::raw!("TIME(created_at) <= {end}"));
+            query = query.filter(time_cond("<=", &end));
         }
         (None, None) => {}
     }

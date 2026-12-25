@@ -22,7 +22,7 @@ pub struct ProcessAgiCallbackJob {
 #[job(tries = 5, backoff = [2.seconds(), 5.seconds(), 10.seconds(), 30.seconds()])]
 impl ProcessAgiCallbackJob {
     async fn handle(self) -> laravel::Result<()> {
-        let connection = laravel::db::connection("mysql")?;
+        let connection = laravel::db::default_connection()?;
 
         connection
             .transaction_with_attempts(3, async |_connection| {

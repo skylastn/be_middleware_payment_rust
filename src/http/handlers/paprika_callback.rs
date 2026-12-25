@@ -226,7 +226,7 @@ pub async fn callback_paprika(request: Request) -> laravel::Result<Response> {
     let final_status = status.unwrap_or(OrderStatus::Pending);
     // The status change and its history row commit together, as the PHP
     // controller's DB transaction.
-    laravel::db::connection("mysql")?
+    laravel::db::default_connection()?
         .transaction(async |_connection| {
             laravel::model::update!(order {
                 status: final_status,

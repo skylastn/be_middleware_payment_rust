@@ -112,7 +112,7 @@ pub async fn create_order(
     // An adapter writes the order, then may still fail (a rejected bank call,
     // a bad response). The PHP controller wraps the call in a DB transaction,
     // so a failure rolls the row back instead of leaving a half-written order.
-    let connection = laravel::db::connection("mysql")
+    let connection = laravel::db::default_connection()
         .map_err(|error| GatewayError::new(error.to_string()))?;
 
     // The transaction only carries `laravel::Error`, so the adapter's own
@@ -153,7 +153,7 @@ pub async fn create_order_payment(
     existing_order: &Order,
 ) -> Result<(Order, OrderCreationResult), GatewayError> {
     let request = OrderRequest::from_payload(payload);
-    let connection = laravel::db::connection("mysql")
+    let connection = laravel::db::default_connection()
         .map_err(|error| GatewayError::new(error.to_string()))?;
 
     let mut failure: Option<GatewayError> = None;

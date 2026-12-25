@@ -76,7 +76,7 @@ pub async fn users_store(request: Request) -> Response {
     };
 
     // The user row is written inside a transaction, as the PHP controller.
-    let connection = match laravel::db::connection("mysql") {
+    let connection = match laravel::db::default_connection() {
         Ok(connection) => connection,
         Err(error) => return failed(&error.to_string(), 400),
     };
@@ -148,7 +148,7 @@ pub async fn users_update(Params(id): Params<String>, request: Request) -> Respo
     }
 
     // The row is written inside a transaction, as the PHP controller.
-    let connection = match laravel::db::connection("mysql") {
+    let connection = match laravel::db::default_connection() {
         Ok(connection) => connection,
         Err(error) => return failed(&error.to_string(), 400),
     };
@@ -178,7 +178,7 @@ pub async fn users_delete(Params(id): Params<String>, request: Request) -> Respo
 
     // Revoke the user's tokens, then delete the account, in one transaction:
     // a failure must not leave tokens revoked for an account still present.
-    let connection = match laravel::db::connection("mysql") {
+    let connection = match laravel::db::default_connection() {
         Ok(connection) => connection,
         Err(error) => return failed(&error.to_string(), 400),
     };

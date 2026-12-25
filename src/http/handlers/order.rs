@@ -193,7 +193,7 @@ pub async fn confirm_stripe(request: Request) -> Response {
     // The status change, response, and history row commit together, as the
     // PHP controller's DB transaction. The adapter's GatewayError is parked
     // here so the merchant still gets its message and HTTP code.
-    let connection = match laravel::db::connection("mysql") {
+    let connection = match laravel::db::default_connection() {
         Ok(connection) => connection,
         Err(error) => return failed_with_code(&error.to_string(), 400),
     };
@@ -295,7 +295,7 @@ pub async fn set_success(request: Request) -> Response {
     let mut order = order;
     // The status change and its history row commit together, as the PHP
     // controller's DB transaction.
-    let connection = match laravel::db::connection("mysql") {
+    let connection = match laravel::db::default_connection() {
         Ok(connection) => connection,
         Err(error) => return failed(&error.to_string()),
     };
@@ -503,7 +503,7 @@ pub async fn admin_set_success(Params(id): Params<String>, request: Request) -> 
     let mut order = order;
     // The status change and its history row commit together, as the PHP
     // controller's DB transaction.
-    let connection = match laravel::db::connection("mysql") {
+    let connection = match laravel::db::default_connection() {
         Ok(connection) => connection,
         Err(error) => return failed(&error.to_string()),
     };

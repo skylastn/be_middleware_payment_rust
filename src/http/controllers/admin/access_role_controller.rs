@@ -68,7 +68,7 @@ pub async fn roles_store(request: Request) -> Response {
     }
 
     // The role and its permissions commit together, as the PHP controller.
-    let connection = match laravel::db::connection("mysql") {
+    let connection = match laravel::db::default_connection() {
         Ok(connection) => connection,
         Err(error) => return helpers::failed_with_code(&error.to_string(), 400),
     };
@@ -117,7 +117,7 @@ pub async fn roles_update(Params(id): Params<String>, request: Request) -> Respo
     let permissions = read_permissions_optional(&request);
 
     // The role and its permissions commit together, as the PHP controller.
-    let connection = match laravel::db::connection("mysql") {
+    let connection = match laravel::db::default_connection() {
         Ok(connection) => connection,
         Err(error) => return helpers::failed_with_code(&error.to_string(), 400),
     };

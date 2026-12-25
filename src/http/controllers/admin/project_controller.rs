@@ -99,7 +99,7 @@ pub async fn store(request: Request) -> Response {
         return invalid_slug();
     };
 
-    let connection = match laravel::db::connection("mysql") {
+    let connection = match laravel::db::default_connection() {
         Ok(connection) => connection,
         Err(error) => return failed(&error.to_string()),
     };
@@ -157,7 +157,7 @@ pub async fn update(Params(id): Params<String>, request: Request) -> Response {
     };
     let old_value = project.value.clone();
 
-    let connection = match laravel::db::connection("mysql") {
+    let connection = match laravel::db::default_connection() {
         Ok(connection) => connection,
         Err(error) => return failed(&error.to_string()),
     };
@@ -216,7 +216,7 @@ pub async fn destroy(Params(id): Params<String>) -> Response {
         "updated_at": project.updated_at.map(|timestamp| timestamp.to_string()),
     });
 
-    let connection = match laravel::db::connection("mysql") {
+    let connection = match laravel::db::default_connection() {
         Ok(connection) => connection,
         Err(error) => return failed(&error.to_string()),
     };

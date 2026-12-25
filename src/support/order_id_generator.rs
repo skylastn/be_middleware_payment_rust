@@ -51,10 +51,17 @@ impl OrderIdGenerator {
             // table also holds ids of other shapes, which sort above them.
             // `coalesce` keeps the column non-null when no order exists yet:
             // an empty `max()` is NULL, which the driver cannot decode as i64.
-            let highest: i64 = laravel::db::connection("mysql")?
-                .query(laravel::db::AssertSqlSafe(format!(
+            let db = laravel::db::default_connection()?;
+            let sql = match db.driver() {
+                laravel::db::Driver::Postgres => format!(
+                    "select coalesce(max(cast(nullif(substring(id from 10), '') as bigint)), 0) from orders where id ~ '^{date}-[0-9]+$'"
+                ),
+                _ => format!(
                     "select coalesce(max(cast(substring(id, 10) as unsigned)), 0) from orders where id regexp '^{date}-[0-9]+$'"
-                )))
+                ),
+            };
+            let highest: i64 = db
+                .query(laravel::db::AssertSqlSafe(sql))
                 .scalar()
                 .await?
                 .unwrap_or(0);

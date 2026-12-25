@@ -46,7 +46,7 @@ pub async fn create(
         "bank_details": request.bank_details,
     });
 
-    let connection = laravel::db::connection("mysql").map_err(PayoutError::from)?;
+    let connection = laravel::db::default_connection().map_err(PayoutError::from)?;
     let mut failure: Option<PayoutError> = None;
 
     let written = connection

@@ -117,7 +117,7 @@ pub async fn duitku_payment_sync(request: Request) -> Response {
 
     // The PHP controller wraps the sync in a DB transaction: a failure partway
     // through rolls back the methods already created.
-    let connection = match laravel::db::connection("mysql") {
+    let connection = match laravel::db::default_connection() {
         Ok(connection) => connection,
         Err(error) => return failed(&error.to_string()),
     };
@@ -184,7 +184,7 @@ pub async fn test_queue(request: Request) -> Response {
         .unwrap_or(false);
 
     let dispatched = if after_commit {
-        match laravel::db::connection("mysql") {
+        match laravel::db::default_connection() {
             Ok(connection) => connection
                 .transaction(async |_connection| job.dispatch().await.map(drop))
                 .await,

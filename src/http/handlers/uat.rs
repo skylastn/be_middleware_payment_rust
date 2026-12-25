@@ -129,7 +129,7 @@ pub async fn generate_qr(request: Request) -> Response {
     });
 
     // The PHP controller wraps the order creation in a DB transaction.
-    let connection = match laravel::db::connection("mysql") {
+    let connection = match laravel::db::default_connection() {
         Ok(connection) => connection,
         Err(error) => return failed(&error.to_string()),
     };
@@ -308,7 +308,7 @@ pub async fn notify_qris(request: Request) -> Response {
 
     // The PHP controller wraps the callback (and the order writes) in a DB
     // transaction, so a failure rolls the order back.
-    let connection = match laravel::db::connection("mysql") {
+    let connection = match laravel::db::default_connection() {
         Ok(connection) => connection,
         Err(error) => return failed(&error.to_string()),
     };

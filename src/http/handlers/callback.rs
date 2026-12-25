@@ -168,7 +168,7 @@ pub async fn handle_spnpay(
     };
 
     let previous_status = order.status;
-    let written = laravel::db::connection("mysql")
+    let written = laravel::db::default_connection()
         .map_err(|error| CallbackError::Internal(error.to_string()))?
         .transaction(async |_connection| {
             OrderService::apply_callback(&mut order, status, payload, None).await?;
@@ -340,7 +340,7 @@ pub async fn handle_duitku(payload: &serde_json::Value) -> Result<Order, Callbac
     // The order update and its history row commit together, as the PHP
     // controller's DB transaction: a failure leaves the order untouched.
     let previous_status = order.status;
-    laravel::db::connection("mysql")
+    laravel::db::default_connection()
         .map_err(|error| CallbackError::Internal(error.to_string()))?
         .transaction(async |_connection| {
             OrderService::apply_callback(&mut order, status, payload, Some(&payment_method.key)).await?;
@@ -574,7 +574,7 @@ pub async fn handle_stripe(request: &Request, raw_body: &str) -> Result<Option<O
 
         // The status change and its history row commit together, as the PHP
         // controller's DB transaction.
-        laravel::db::connection("mysql")
+        laravel::db::default_connection()
             .map_err(|error| CallbackError::Internal(error.to_string()))?
             .transaction(async |_connection| {
                 if is_success {
@@ -777,7 +777,7 @@ pub async fn handle_midtrans(payload: &serde_json::Value) -> Result<Order, Callb
 
     let previous_status = order.status;
     // The status change and its history row commit together, as in PHP.
-    laravel::db::connection("mysql")
+    laravel::db::default_connection()
         .map_err(|error| CallbackError::Internal(error.to_string()))?
         .transaction(async |_connection| {
             laravel::model::update!(order {
@@ -936,7 +936,7 @@ pub async fn handle_xendit(payload: &serde_json::Value, header_token: &str) -> R
 
     let previous_status = order.status;
     // The status change and its history row commit together, as in PHP.
-    laravel::db::connection("mysql")
+    laravel::db::default_connection()
         .map_err(|error| CallbackError::Internal(error.to_string()))?
         .transaction(async |_connection| {
             laravel::model::update!(order {
