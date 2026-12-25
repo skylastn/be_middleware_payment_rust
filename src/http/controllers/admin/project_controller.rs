@@ -263,9 +263,10 @@ async fn forget_project_token_cache(value: &str) {
     use sha2::{Digest, Sha256};
 
     let digest = hex::encode(Sha256::digest(value.as_bytes()));
-    let key = format!("project:token:{digest}");
+    let php_key = format!("project:token:{digest}");
+    let rust_key = format!("rust:project:token:{digest}");
 
-    let _ = crate::services::RedisService::delete(&[key.as_str()]).await;
+    let _ = crate::services::RedisService::delete(&[php_key.as_str(), rust_key.as_str()]).await;
     // PHP also clears the default cache store; with a file cache that is a
     // different store, so the Redis entry is the one that matters here.
 }

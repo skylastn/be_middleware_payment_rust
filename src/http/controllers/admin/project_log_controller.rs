@@ -45,10 +45,20 @@ pub async fn logs(Params(id): Params<String>, request: Request) -> Response {
         query = query.filter(laravel::db::col("key").eq(key));
     }
     if let Some(date_from) = date_from.as_deref().filter(|value| !value.is_empty()) {
-        query = query.filter(laravel::db::raw!("DATE(created_at) >= {date_from}"));
+        let lower = if date_from.contains(':') || date_from.contains(' ') {
+            date_from.to_owned()
+        } else {
+            format!("{date_from} 00:00:00")
+        };
+        query = query.filter(laravel::db::col("created_at").ge(lower));
     }
     if let Some(date_to) = date_to.as_deref().filter(|value| !value.is_empty()) {
-        query = query.filter(laravel::db::raw!("DATE(created_at) <= {date_to}"));
+        let upper = if date_to.contains(':') || date_to.contains(' ') {
+            date_to.to_owned()
+        } else {
+            format!("{date_to} 23:59:59")
+        };
+        query = query.filter(laravel::db::col("created_at").le(upper));
     }
 
     let total = match query.clone().count().await {

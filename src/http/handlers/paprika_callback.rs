@@ -111,27 +111,13 @@ pub async fn callback_paprika(request: Request) -> laravel::Result<Response> {
         }
     }
 
-    // Idempotent: a final order keeps its status, but stores the callback once.
-    if order
-        .status
-        .is_some_and(|status| status.is_success() || status.is_failed())
-    {
-        if !raw_callback.is_empty() && order.callback.is_none() {
-            let mut fresh = order.clone();
-            laravel::model::update!(fresh { callback: Some(raw_callback.clone()) }).await?;
-        }
-        tracing::info!(reference = %order.reference, "callback_paprika_idempotent");
-
-        return Ok(snap_success());
-    }
-
     let Some(repository) =
         PaymentRepositoryService::resolve("paprika", order.mode.into(), order.payment_repository_id.as_deref()).await?
     else {
         return Ok(snap_error("4042600", "Payment Repository not found", 404));
     };
 
-    // Signature: mandatory headers, then the SNAP string-to-sign.
+    // Signature: mandatory headers, timestamp freshness, then the SNAP string-to-sign.
     let Some(signature) = request.header("X-SIGNATURE") else {
         return Ok(snap_error("4012600", "Missing callback signature headers", 401));
     };
@@ -143,6 +129,10 @@ pub async fn callback_paprika(request: Request) -> laravel::Result<Response> {
     };
     if signature.is_empty() || timestamp.is_empty() {
         return Ok(snap_error("4012600", "Missing callback signature headers", 401));
+    }
+
+    if !is_fresh_timestamp(timestamp) {
+        return Ok(snap_error("4012600", "Unauthorized [Timestamp expired or invalid]", 401));
     }
 
     let partner_id = request
@@ -195,6 +185,21 @@ pub async fn callback_paprika(request: Request) -> laravel::Result<Response> {
 
     if !valid {
         return Ok(snap_error("4012600", "Invalid signature", 401));
+    }
+
+    // Idempotent: checked only after authenticating the caller so an
+    // unauthenticated request cannot mutate the order or probe its status.
+    if order
+        .status
+        .is_some_and(|status| status.is_success() || status.is_failed())
+    {
+        if !raw_callback.is_empty() && order.callback.is_none() {
+            let mut fresh = order.clone();
+            laravel::model::update!(fresh { callback: Some(raw_callback.clone()) }).await?;
+        }
+        tracing::info!(reference = %order.reference, "callback_paprika_idempotent");
+
+        return Ok(snap_success());
     }
 
     let transaction_status = string_at(&payload, "latestTransactionStatus");
@@ -293,6 +298,32 @@ fn string_at(payload: &serde_json::Value, path: &str) -> Option<String> {
         serde_json::Value::Null => None,
         other => Some(other.to_string()),
     }
+}
+
+fn is_fresh_timestamp(timestamp: &str) -> bool {
+    let normalized = {
+        let bytes = timestamp.as_bytes();
+        if bytes.len() >= 5 {
+            let offset = &timestamp[timestamp.len() - 5..];
+            let sign = offset.starts_with('+') || offset.starts_with('-');
+            let digits = offset[1..].chars().all(|c| c.is_ascii_digit());
+            if sign && digits && !offset.contains(':') {
+                format!("{}{}:{}", &timestamp[..timestamp.len() - 5], &offset[..3], &offset[3..])
+            } else {
+                timestamp.to_owned()
+            }
+        } else {
+            timestamp.to_owned()
+        }
+    };
+
+    let Ok(parsed) = jiff::Timestamp::strptime("%Y-%m-%dT%H:%M:%S%.f%:z", &normalized)
+        .or_else(|_| normalized.parse::<jiff::Timestamp>())
+    else {
+        return false;
+    };
+    let now: jiff::Timestamp = laravel::now().into();
+    (now.as_second() - parsed.as_second()).abs() <= 300
 }
 
 fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {

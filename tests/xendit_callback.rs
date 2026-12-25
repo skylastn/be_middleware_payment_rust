@@ -197,3 +197,25 @@ async fn a_paid_invoice_notifies_the_socket_service(_app: Application) -> larave
 
     Ok(())
 }
+
+#[laravel::test]
+async fn a_late_expired_callback_does_not_overwrite_a_paid_order(_app: Application) -> laravel::Result<()> {
+    let repository = fixture(&_app).await?;
+    let reference = format!("XND-{}", app::support::FormatHelper::random_string(8));
+    let mut order = pending_order(&reference, repository.id.clone()).await?;
+    laravel::model::update!(order {
+        status: OrderStatus::Success,
+    })
+    .await?;
+
+    _app.post("/api/callback/xendit")
+        .header("x-callback-token", CALLBACK_TOKEN)
+        .json(json!({"external_id": reference, "status": "EXPIRED"}))
+        .await
+        .assert_ok();
+
+    let fresh = Order::find(order.id.clone()).await?.expect("order still exists");
+    assert_eq!(fresh.status, Some(OrderStatus::Success));
+
+    Ok(())
+}

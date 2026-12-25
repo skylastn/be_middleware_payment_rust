@@ -134,24 +134,43 @@ pub async fn paginated_orders(filters: &OrderFilters) -> laravel::Result<(u64, V
     Ok((total, rows))
 }
 
-/// The aggregate of the filtered orders.
+/// The aggregate of the filtered orders, computed directly in SQL so large
+/// result sets are never loaded into memory.
 pub async fn summarize(filters: &OrderFilters) -> laravel::Result<OrderSummary> {
-    let orders = filtered_orders(filters).await?;
+    #[derive(Debug, laravel::db::FromRow)]
+    struct StatusAggregateRow {
+        status: Option<String>,
+        total_count: i64,
+        total_amount: Decimal,
+    }
 
-    let total_orders = orders.len() as i64;
+    let rows: Vec<StatusAggregateRow> = apply_order_filters(laravel::db::table("orders"), filters)
+        .select((
+            laravel::db::col("status"),
+            laravel::db::raw!("COUNT(*) AS total_count"),
+            laravel::db::raw!("COALESCE(SUM(amount), 0) AS total_amount"),
+        ))
+        .group_by([laravel::db::col("status")])
+        .get()
+        .await?;
+
+    let mut total_orders = 0_i64;
     let mut total_amount = Decimal::from(0_i64);
     let mut breakdown: BTreeMap<String, StatusSummary> = BTreeMap::new();
 
-    for order in &orders {
-        total_amount += order.amount.clone();
+    for row in rows {
+        total_orders += row.total_count;
+        total_amount += row.total_amount.clone();
 
-        let key = order
+        let key = row
             .status
-            .map(|status| status.as_str().to_owned())
-            .unwrap_or_else(|| String::from("UNKNOWN"));
+            .as_deref()
+            .filter(|status| !status.is_empty())
+            .unwrap_or("UNKNOWN")
+            .to_owned();
         let entry = breakdown.entry(key).or_default();
-        entry.count += 1;
-        entry.amount += order.amount.clone();
+        entry.count += row.total_count;
+        entry.amount += row.total_amount;
     }
 
     let average_amount = if total_orders > 0 {
@@ -170,44 +189,49 @@ pub async fn summarize(filters: &OrderFilters) -> laravel::Result<OrderSummary> 
 
 /// Build the filtered query, porting `filteredQuery`.
 async fn filtered_query(filters: &OrderFilters) -> laravel::Result<laravel::db::Builder<Order>> {
-    let mut query = Order::query();
+    Ok(apply_order_filters(Order::query(), filters))
+}
 
+fn apply_order_filters<M>(
+    mut query: laravel::db::Builder<M>,
+    filters: &OrderFilters,
+) -> laravel::db::Builder<M> {
     if let Some(search) = filters.search.as_deref().filter(|search| !search.is_empty()) {
         let pattern = format!("%{search}%");
         query = query.filter(
-            Order::reference.like(&pattern)
-                | Order::id.like(&pattern)
-                | Order::name.like(&pattern)
-                | Order::payment_method.like(&pattern)
-                | Order::r#type.like(&pattern)
-                | Order::email.like(&pattern)
-                | Order::phone.like(&pattern)
-                | Order::notes.like(&pattern),
+            laravel::db::col("reference").like(&pattern)
+                | laravel::db::col("id").like(&pattern)
+                | laravel::db::col("name").like(&pattern)
+                | laravel::db::col("payment_method").like(&pattern)
+                | laravel::db::col("type").like(&pattern)
+                | laravel::db::col("email").like(&pattern)
+                | laravel::db::col("phone").like(&pattern)
+                | laravel::db::col("notes").like(&pattern),
         );
     }
 
     if let Some(mode) = active(&filters.mode)
         && let Some(mode) = crate::enums::PaymentModeType::from_name(Some(mode))
     {
-        query = query.filter(Order::mode.eq(mode));
+        query = query.filter(laravel::db::col("mode").eq(mode));
     }
 
     if let Some(status) = active(&filters.status)
         && let Some(status) = crate::enums::OrderStatus::from_name(Some(status))
     {
-        query = query.filter(Order::status.eq(status));
+        query = query.filter(laravel::db::col("status").eq(status));
     }
 
     if let Some(order_type) = active(&filters.r#type) {
-        query = query.filter(Order::r#type.eq(order_type));
+        query = query.filter(laravel::db::col("type").eq(order_type));
     }
 
     if let Some(repository_id) = active(&filters.payment_repository_id) {
-        query = query.filter(Order::payment_repository_id.eq(repository_id));
+        query = query.filter(laravel::db::col("payment_repository_id").eq(repository_id));
     }
 
     if let Some(allowed) = &filters.allowed_repository_ids {
-        query = query.filter(Order::payment_repository_id.is_in(allowed.clone()));
+        query = query.filter(laravel::db::col("payment_repository_id").is_in(allowed.clone()));
     }
 
     if let Some(email) = &filters.email {
@@ -221,13 +245,13 @@ async fn filtered_query(filters: &OrderFilters) -> laravel::Result<laravel::db::
     if let Some(start_date) = filters.start_date.as_deref().filter(|value| !value.is_empty())
         && let Some(timestamp) = parse_date_bound(start_date, false)
     {
-        query = query.filter(Order::created_at.ge(timestamp));
+        query = query.filter(laravel::db::col("created_at").ge(timestamp));
     }
 
     if let Some(end_date) = filters.end_date.as_deref().filter(|value| !value.is_empty())
         && let Some(timestamp) = parse_date_bound(end_date, true)
     {
-        query = query.filter(Order::created_at.le(timestamp));
+        query = query.filter(laravel::db::col("created_at").le(timestamp));
     }
 
     let (start, end) = filters.time_window();
@@ -253,7 +277,7 @@ async fn filtered_query(filters: &OrderFilters) -> laravel::Result<laravel::db::
         (None, None) => {}
     }
 
-    Ok(query)
+    query
 }
 
 /// Parse a date filter: a value with a time keeps it, otherwise the start or

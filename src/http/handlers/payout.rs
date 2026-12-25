@@ -54,10 +54,22 @@ pub async fn handle_payout_webhook(
         return Err(laravel::Error::msg("Missing Stripe-Signature header"));
     };
 
-    let repositories = crate::models::PaymentRepository::query()
-        .filter(crate::models::PaymentRepository::deleted_at.is_null())
+    let stripe_gateway_ids: Vec<String> = crate::models::PaymentGateway::query()
+        .filter(crate::models::PaymentGateway::key.eq("stripe"))
         .get()
-        .await?;
+        .await?
+        .into_iter()
+        .map(|gateway| gateway.id)
+        .collect();
+    let repositories = if stripe_gateway_ids.is_empty() {
+        Vec::new()
+    } else {
+        crate::models::PaymentRepository::query()
+            .filter(crate::models::PaymentRepository::payment_gateway_id.is_in(stripe_gateway_ids))
+            .filter(crate::models::PaymentRepository::deleted_at.is_null())
+            .get()
+            .await?
+    };
 
     let now = jiff::Timestamp::now().as_second();
     let mut event: Option<serde_json::Value> = None;

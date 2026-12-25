@@ -165,7 +165,7 @@ pub async fn process_qris_callback(request: &Request) -> Result<serde_json::Valu
         .map(|bytes| String::from_utf8_lossy(bytes).into_owned())
         .unwrap_or_default();
 
-    validate_payload(&raw_body, "19")?;
+    validate_payload(request.header("Content-Type"), &raw_body, "19")?;
 
     let payload: serde_json::Value = serde_json::from_str(&raw_body)
         .map_err(|_| AgiError::new("4001901", "Invalid Field Format [body]", 400))?;
@@ -372,7 +372,7 @@ async fn authenticate_callback(request: &Request, raw_body: &str) -> Result<Paym
 }
 
 /// Validate the callback body: size, JSON content type, and JSON validity.
-fn validate_payload(raw_body: &str, service_code: &str) -> Result<(), AgiError> {
+fn validate_payload(content_type: Option<&str>, raw_body: &str, service_code: &str) -> Result<(), AgiError> {
     if raw_body.len() > MAX_BODY_BYTES {
         return Err(AgiError::new(
             format!("413{service_code}00"),
@@ -381,7 +381,13 @@ fn validate_payload(raw_body: &str, service_code: &str) -> Result<(), AgiError> 
         ));
     }
 
-    if serde_json::from_str::<serde_json::Value>(raw_body).is_err() {
+    let is_json = content_type
+        .map(|value| {
+            let mime = value.split(';').next().unwrap_or_default().trim().to_ascii_lowercase();
+            mime.contains("/json") || mime.ends_with("+json")
+        })
+        .unwrap_or(false);
+    if !is_json || serde_json::from_str::<serde_json::Value>(raw_body).is_err() {
         return Err(AgiError::new(
             format!("400{service_code}01"),
             "Invalid Field Format [body]",

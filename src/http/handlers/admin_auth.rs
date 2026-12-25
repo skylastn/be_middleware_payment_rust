@@ -61,6 +61,7 @@ pub async fn verify_otp(settings: Section<Services>, request: Request) -> larave
                 .max_age(std::time::Duration::from_secs(login.ttl_minutes * 60))
                 .path("/")
                 .http_only(true)
+                .same_site(laravel::cookie::SameSite::Lax)
                 .secure(request.is_secure());
 
             Ok(Json(LoginResponse {

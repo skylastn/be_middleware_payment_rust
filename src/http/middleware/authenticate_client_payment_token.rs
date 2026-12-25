@@ -38,17 +38,45 @@ impl laravel::http::Middleware for AuthenticateClientPaymentToken {
             .into_response());
         };
 
-        // A token issued for one order cannot read another.
-        let reference = request
+        // A token issued for one order cannot read or pay for another (check
+        // both the query string and request body, matching PHP's middleware).
+        // Middleware must call `load_input` before `request.content()` is set.
+        let query_reference = request
             .uri()
             .query()
             .and_then(|query| {
                 url::form_urlencoded::parse(query.as_bytes())
                     .find(|(key, _)| key == "reference")
                     .map(|(_, value)| value.into_owned())
-            });
+            })
+            .filter(|reference| !reference.is_empty());
+
+        let reference = if query_reference.is_some() {
+            query_reference
+        } else if !matches!(request.method().as_str(), "GET" | "HEAD") {
+            request.load_input().await?;
+            request
+                .content()
+                .and_then(|bytes| {
+                    serde_json::from_slice::<serde_json::Value>(bytes)
+                        .ok()
+                        .and_then(|body| {
+                            body.get("reference")
+                                .and_then(serde_json::Value::as_str)
+                                .map(str::to_owned)
+                        })
+                        .or_else(|| {
+                            url::form_urlencoded::parse(bytes)
+                                .find(|(key, _)| key == "reference")
+                                .map(|(_, value)| value.into_owned())
+                        })
+                })
+                .filter(|reference| !reference.is_empty())
+        } else {
+            None
+        };
         let token_reference = stored.get("reference").and_then(serde_json::Value::as_str).unwrap_or_default();
-        if let Some(reference) = reference.filter(|reference| !reference.is_empty())
+        if let Some(reference) = reference
             && !token_reference.is_empty()
             && token_reference != reference
         {

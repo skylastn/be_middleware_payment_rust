@@ -87,12 +87,19 @@ impl AdminAuthService {
 
         let expires_at = Utc::now() + chrono::Duration::minutes(ttl_minutes as i64);
 
-        Ok(OtpRequested {
+        let mut response = OtpRequested {
             email,
             expires_at: expires_at.to_rfc3339(),
             ttl_minutes,
-            code: expose_code.then_some(code),
-        })
+            code: None,
+        };
+        // Never leak the OTP code in production even if ADMIN_OTP_EXPOSE_CODE is misconfigured.
+        let env = &laravel::config().app.env;
+        if expose_code && !env.is_production() && matches!(env, laravel::config::app::Environment::Local | laravel::config::app::Environment::Testing) {
+            response.code = Some(code);
+        }
+
+        Ok(response)
     }
 
     /// Verify the code and issue a backoffice token.

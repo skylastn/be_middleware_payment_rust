@@ -205,6 +205,7 @@ async fn qris_callback_updates_the_order(app: Application) -> laravel::Result<()
         .header("X-SIGNATURE", signature)
         .header("X-EXTERNAL-ID", "external-1")
         .header("CHANNEL-ID", "channel-1")
+        .header("Content-Type", "application/json")
         .header("Authorization", format!("Bearer {token}"))
         .body(body_text)
         .await;
@@ -241,6 +242,7 @@ async fn qris_callback_with_a_bad_signature_is_rejected(app: Application) -> lar
         .header("X-SIGNATURE", "deadbeef")
         .header("X-EXTERNAL-ID", "external-1")
         .header("CHANNEL-ID", "channel-1")
+        .header("Content-Type", "application/json")
         .header("Authorization", format!("Bearer {token}"))
         .body(body_text)
         .await;
@@ -273,6 +275,7 @@ async fn qris_callback_without_a_token_is_rejected(app: Application) -> laravel:
         .header("X-SIGNATURE", "deadbeef")
         .header("X-EXTERNAL-ID", "external-1")
         .header("CHANNEL-ID", "channel-1")
+        .header("Content-Type", "application/json")
         .body(body_text)
         .await;
 
@@ -305,6 +308,7 @@ async fn qris_callback_for_an_unknown_bill_number_is_404(app: Application) -> la
         .header("X-SIGNATURE", signature)
         .header("X-EXTERNAL-ID", "external-1")
         .header("CHANNEL-ID", "channel-1")
+        .header("Content-Type", "application/json")
         .header("Authorization", format!("Bearer {token}"))
         .body(body_text)
         .await;

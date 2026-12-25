@@ -10,7 +10,7 @@ use serde_json::json;
 async fn fixture(_app: &Application, with_secret: bool, secret: &str) -> laravel::Result<PaymentRepository> {
     let gateway = create!(PaymentGateway {
         id: uuid::Uuid::new_v4().to_string(),
-        key: format!("stripe-{}", app::support::FormatHelper::random_string(6)),
+        key: String::from("stripe"),
         name: String::from("Stripe"),
         description: String::from("Stripe"),
     })

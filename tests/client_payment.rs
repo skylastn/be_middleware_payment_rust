@@ -96,6 +96,26 @@ async fn a_token_for_another_reference_is_forbidden(_app: Application) -> larave
 }
 
 #[laravel::test]
+async fn a_token_for_another_body_reference_is_forbidden(_app: Application) -> laravel::Result<()> {
+    let project_type = project_type();
+    let project = project(&_app, &project_type).await?;
+    let token = RedisService::generate_payment_token(project.id, &project.value, "CT-ORDER-1", 600).await?;
+
+    let response = _app
+        .post("/api/client/order/createPayment")
+        .header("Token", &token)
+        .json(json!({"reference": "CT-OTHER"}))
+        .await;
+
+    response.assert_status(400);
+    let body: serde_json::Value = response.json();
+    assert_eq!(body["code"], json!(403));
+    assert_eq!(body["data"], json!("Token reference mismatch"));
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn order_detail_returns_the_order(_app: Application) -> laravel::Result<()> {
     let project_type = project_type();
     let project = project(&_app, &project_type).await?;

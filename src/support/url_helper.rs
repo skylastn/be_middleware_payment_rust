@@ -42,11 +42,12 @@ impl UrlHelper {
         }
 
         // Resolving the name is left to the caller's runtime; a name that
-        // cannot be resolved is rejected, as the PHP helper does.
+        // cannot be resolved or yields no addresses is rejected.
         match std::net::ToSocketAddrs::to_socket_addrs(&(host.as_str(), 443)) {
-            Ok(addresses) => addresses
-                .map(|address| address.ip())
-                .all(is_public_address),
+            Ok(addresses) => {
+                let ips: Vec<IpAddr> = addresses.map(|address| address.ip()).collect();
+                !ips.is_empty() && ips.into_iter().all(is_public_address)
+            }
             Err(_) => false,
         }
     }

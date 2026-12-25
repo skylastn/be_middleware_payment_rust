@@ -26,10 +26,27 @@ impl OrderIdGenerator {
 
         let mut connection = laravel::redis::connection("default")?;
 
-        // Catch the counter up to the table in one query, then take the next
-        // id. The check repeats, because another process may take the id in
-        // between; a few tries are plenty.
-        for _ in 0..5 {
+        // Fast path: increment the Redis counter directly and only run the
+        // expensive REGEXP catch-up scan when the key is cold (sequence == 1)
+        // or the generated id already exists in the table.
+        for attempt in 0..5 {
+            let mut sequence: isize = connection.incr(key.as_str(), 1).await?;
+            let is_cold = sequence == 1;
+
+            if is_cold {
+                let _expire: bool = connection.expire::<&str>(key.as_str(), 172_800).await?;
+            }
+
+            let mut candidate = format!("{date}-{sequence:05}");
+            let taken = Order::query()
+                .filter(Order::id.eq(candidate.as_str()))
+                .exists()
+                .await?;
+
+            if !is_cold && !taken {
+                return Ok(candidate);
+            }
+
             // Only the numeric ids the generator itself produces count: the
             // table also holds ids of other shapes, which sort above them.
             // `coalesce` keeps the column non-null when no order exists yet:
@@ -43,25 +60,30 @@ impl OrderIdGenerator {
                 .unwrap_or(0);
             let highest = highest as isize;
 
-            let current: Option<String> = connection.get(key.as_str()).await?;
-            let current = current.and_then(|value| value.parse::<isize>().ok()).unwrap_or(0);
-            if current < highest {
-                let _set: () = connection.set(key.as_str(), highest.to_string()).await?;
-            }
-
-            let sequence: isize = connection.incr(key.as_str(), 1).await?;
-            if sequence == highest + 1 {
-                connection.expire::<&str>(key.as_str(), 172_800).await?;
-            }
-
-            let candidate = format!("{date}-{sequence:05}");
-            let taken = Order::query()
-                .filter(Order::id.eq(candidate.as_str()))
-                .count()
-                .await?
-                > 0;
-            if !taken {
+            if !taken && sequence > highest {
                 return Ok(candidate);
+            }
+
+            if sequence <= highest {
+                let current: Option<String> = connection.get(key.as_str()).await?;
+                let current = current.and_then(|value| value.parse::<isize>().ok()).unwrap_or(0);
+                if current < highest {
+                    let _set: () = connection.set(key.as_str(), highest.to_string()).await?;
+                }
+
+                sequence = connection.incr(key.as_str(), 1).await?;
+                let _expire: bool = connection.expire::<&str>(key.as_str(), 172_800).await?;
+                candidate = format!("{date}-{sequence:05}");
+
+                let retry_taken = Order::query()
+                    .filter(Order::id.eq(candidate.as_str()))
+                    .exists()
+                    .await?;
+                if !retry_taken {
+                    return Ok(candidate);
+                }
+            } else if attempt == 4 {
+                break;
             }
         }
 

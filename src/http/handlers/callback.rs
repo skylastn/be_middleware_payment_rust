@@ -105,13 +105,8 @@ pub async fn handle_spnpay(
         return Err(CallbackError::OrderNotFound);
     };
 
-    // Idempotent: a final order is returned as it is.
-    if order.status.is_some_and(|status| status.is_success() || status.is_failed()) {
-        tracing::info!(reference = %order.reference, "callback_spnpay_idempotent");
-
-        return Ok(order);
-    }
-
+    // Verify credentials and signature before inspecting order status so
+    // unauthenticated callers cannot probe whether an order is already final.
     let repository = PaymentRepositoryService::resolve(
         "spnpay",
         order.mode.into(),
@@ -150,6 +145,13 @@ pub async fn handle_spnpay(
         || constant_time_eq(expected_encoded.as_bytes(), incoming.as_bytes());
     if !matches {
         return Err(CallbackError::Signature("Invalid SPNPay callback signature"));
+    }
+
+    // Idempotent: a final order is returned as it is.
+    if order.status.is_some_and(|status| status.is_success() || status.is_failed()) {
+        tracing::info!(reference = %order.reference, "callback_spnpay_idempotent");
+
+        return Ok(order);
     }
 
     let status_text = payload
@@ -271,12 +273,8 @@ pub async fn handle_duitku(payload: &serde_json::Value) -> Result<Order, Callbac
         }
     }
 
-    if order.status.is_some_and(|status| status.is_success() || status.is_failed()) {
-        tracing::info!(reference = %order.reference, "callback_duitku_idempotent");
-
-        return Ok(order);
-    }
-
+    // Verify credentials and signature before inspecting order status so
+    // unauthenticated callers cannot probe whether an order is already final.
     let repository = PaymentRepositoryService::resolve(
         "duitku",
         order.mode.into(),
@@ -310,6 +308,12 @@ pub async fn handle_duitku(payload: &serde_json::Value) -> Result<Order, Callbac
         incoming.to_lowercase().as_bytes(),
     ) {
         return Err(CallbackError::Signature("Invalid Duitku callback signature"));
+    }
+
+    if order.status.is_some_and(|status| status.is_success() || status.is_failed()) {
+        tracing::info!(reference = %order.reference, "callback_duitku_idempotent");
+
+        return Ok(order);
     }
 
     let result_code = field("resultCode");
@@ -411,11 +415,24 @@ pub async fn handle_stripe(request: &Request, raw_body: &str) -> Result<Option<O
         return Err(CallbackError::Signature("Missing Stripe-Signature header"));
     };
 
-    let repositories = crate::models::PaymentRepository::query()
-        .filter(crate::models::PaymentRepository::deleted_at.is_null())
+    let stripe_gateway_ids: Vec<String> = crate::models::PaymentGateway::query()
+        .filter(crate::models::PaymentGateway::key.eq("stripe"))
         .get()
         .await
-        .map_err(|error| CallbackError::Internal(error.to_string()))?;
+        .map_err(|error| CallbackError::Internal(error.to_string()))?
+        .into_iter()
+        .map(|gateway| gateway.id)
+        .collect();
+    let repositories = if stripe_gateway_ids.is_empty() {
+        Vec::new()
+    } else {
+        crate::models::PaymentRepository::query()
+            .filter(crate::models::PaymentRepository::payment_gateway_id.is_in(stripe_gateway_ids))
+            .filter(crate::models::PaymentRepository::deleted_at.is_null())
+            .get()
+            .await
+            .map_err(|error| CallbackError::Internal(error.to_string()))?
+    };
 
     let now = chrono::Utc::now().timestamp();
     let mut event: Option<serde_json::Value> = None;
@@ -520,6 +537,10 @@ pub async fn handle_stripe(request: &Request, raw_body: &str) -> Result<Option<O
                 .await
                 .map_err(|error| CallbackError::Internal(error.to_string()))?
         {
+            // Never downgrade an already final order on a late expiration event.
+            if order.status.is_some_and(|status| status.is_success() || status.is_failed()) {
+                return Ok(Some(order));
+            }
             laravel::model::update!(order {
                 status: OrderStatus::Expired,
                 callback: Some(event.to_string()),
@@ -570,12 +591,14 @@ pub async fn handle_stripe(request: &Request, raw_body: &str) -> Result<Option<O
                     event_type.as_str(),
                     "payment_intent.payment_failed" | "payment_intent.canceled"
                 ) {
-                    laravel::model::update!(order {
-                        status: OrderStatus::Failed,
-                        callback: Some(event.to_string()),
-                    })
-                    .await?;
-                    order.status = Some(OrderStatus::Failed);
+                    if !already_succeeded {
+                        laravel::model::update!(order {
+                            status: OrderStatus::Failed,
+                            callback: Some(event.to_string()),
+                        })
+                        .await?;
+                        order.status = Some(OrderStatus::Failed);
+                    }
                 } else {
                     let mut updated = order.clone();
                     laravel::model::update!(updated { callback: Some(event.to_string()) }).await?;
@@ -889,6 +912,13 @@ pub async fn handle_xendit(payload: &serde_json::Value, header_token: &str) -> R
         return Err(CallbackError::Signature("You are not permitted perform this action"));
     }
 
+    // Idempotent: a final order cannot be overwritten by a late webhook.
+    if order.status.is_some_and(|status| status.is_success() || status.is_failed()) {
+        tracing::info!(reference = %order.reference, "callback_xendit_idempotent");
+
+        return Ok(order);
+    }
+
     let status_text = payload
         .get("status")
         .and_then(serde_json::Value::as_str)
@@ -963,7 +993,8 @@ async fn dispatch_notification(reference: &str) {
 
 /// Merge form-encoded fields into a JSON payload.
 fn merge_form(mut payload: serde_json::Value, raw: &str) -> serde_json::Value {
-    if raw.is_empty() {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.starts_with('{') || trimmed.starts_with('[') {
         return payload;
     }
 
@@ -973,19 +1004,12 @@ fn merge_form(mut payload: serde_json::Value, raw: &str) -> serde_json::Value {
     }
 
     if let Some(map) = object.as_object_mut() {
-        for pair in raw.split('&') {
-            let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+        for (key, value) in url::form_urlencoded::parse(trimmed.as_bytes()) {
             if key.is_empty() {
                 continue;
             }
-            let decoded = |text: &str| {
-                text.replace('+', " ")
-                    .split('%')
-                    .map(|chunk| chunk.to_owned())
-                    .collect::<String>()
-            };
-            let _ = decoded;
-            map.entry(key.to_owned()).or_insert(serde_json::Value::String(value.to_owned()));
+            map.entry(key.into_owned())
+                .or_insert(serde_json::Value::String(value.into_owned()));
         }
     }
 

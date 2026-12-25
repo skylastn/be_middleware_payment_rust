@@ -90,7 +90,8 @@ async fn pending_order(reference: &str, repository_id: String) -> laravel::Resul
 fn signed_headers(body: &serde_json::Value, path: &str) -> Vec<(&'static str, String)> {
     use sha2::Digest as _;
 
-    let timestamp = "2026-08-24T12:00:00+00:00";
+    let now: jiff::Timestamp = laravel::now().into();
+    let timestamp = now.strftime("%Y-%m-%dT%H:%M:%S%:z").to_string();
     let request_body = serde_json::to_string(body).unwrap_or_default();
     let body_hash = hex::encode(sha2::Sha256::digest(request_body.as_bytes()));
     let string_to_sign = format!("POST:{path}:{BEARER}:{body_hash}:{timestamp}");
@@ -253,6 +254,82 @@ async fn paprika_callback_with_an_unknown_bearer_token_is_unauthorized(app: Appl
 
     let response = send(&app, body, headers).await;
     response.assert_unauthorized();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn paprika_callback_with_stale_timestamp_is_rejected(app: Application) -> laravel::Result<()> {
+    use sha2::Digest as _;
+
+    let fixture = fixture(&app).await?;
+    let reference = format!("AD-FM-{}", app::support::FormatHelper::random_string(8));
+    let order = pending_order(&reference, fixture.repository.id.clone()).await?;
+
+    let body = json!({
+        "originalPartnerReferenceNo": reference,
+        "originalReferenceNo": reference,
+        "latestTransactionStatus": "00",
+        "amount": {"value": "100000.00", "currency": "IDR"},
+    });
+    let now: jiff::Timestamp = laravel::now().into();
+    let stale = jiff::Timestamp::from_second(now.as_second() - 3_600).unwrap();
+    let timestamp = stale.strftime("%Y-%m-%dT%H:%M:%S%:z").to_string();
+    let request_body = serde_json::to_string(&body).unwrap_or_default();
+    let body_hash = hex::encode(sha2::Sha256::digest(request_body.as_bytes()));
+    let string_to_sign = format!("POST:/api/paprika/callback:{BEARER}:{body_hash}:{timestamp}");
+    let signature = {
+        use hmac::Mac as _;
+        let mut mac = hmac::Hmac::<sha2::Sha512>::new_from_slice(CLIENT_SECRET.as_bytes()).unwrap();
+        mac.update(string_to_sign.as_bytes());
+        base64_encode(&mac.finalize().into_bytes())
+    };
+    let headers = vec![
+        ("Authorization", format!("Bearer {BEARER}")),
+        ("X-SIGNATURE", signature),
+        ("X-TIMESTAMP", timestamp),
+        ("X-PARTNER-ID", CLIENT_KEY.to_owned()),
+    ];
+
+    let response = send(&app, body, headers).await;
+    response.assert_unauthorized();
+
+    let fresh = Order::find(order.id.clone()).await?.expect("order still exists");
+    assert_eq!(fresh.status, Some(OrderStatus::Pending));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn paprika_callback_with_bad_signature_on_final_order_is_rejected(
+    app: Application,
+) -> laravel::Result<()> {
+    let fixture = fixture(&app).await?;
+    let reference = format!("AD-FM-{}", app::support::FormatHelper::random_string(8));
+    let mut order = pending_order(&reference, fixture.repository.id.clone()).await?;
+    laravel::model::update!(order {
+        status: OrderStatus::Success,
+    })
+    .await?;
+
+    let body = json!({
+        "originalPartnerReferenceNo": reference,
+        "originalReferenceNo": reference,
+        "latestTransactionStatus": "06",
+        "amount": {"value": "100000.00", "currency": "IDR"},
+    });
+    let mut headers = signed_headers(&body, "/api/paprika/callback");
+    for header in &mut headers {
+        if header.0 == "X-SIGNATURE" {
+            header.1 = String::from("bm90LWEtcmVhbC1zaWduYXR1cmU=");
+        }
+    }
+
+    let response = send(&app, body, headers).await;
+    response.assert_unauthorized();
+
+    let fresh = Order::find(order.id.clone()).await?.expect("order still exists");
+    assert_eq!(fresh.status, Some(OrderStatus::Success));
 
     Ok(())
 }
