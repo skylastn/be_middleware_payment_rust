@@ -11,6 +11,8 @@ use crate::exceptions::GatewayError;
 use crate::services::{OrderService, PaymentRepositoryService, RedisService};
 use crate::support::OrderIdGenerator;
 
+/// Business path of the outbound B2B access-token call.
+pub const TOKEN_PATH: &str = "/api/v1/bisnap/access-token";
 /// Business path of the QRIS generation call.
 pub const GENERATE_PATH: &str = "/snap/api/v1.0/qr/qr-mpm-generate";
 /// Business path of the QRIS status query.
@@ -58,14 +60,15 @@ fn base_url(repository: &crate::models::PaymentRepository) -> Result<String, Gat
 }
 
 /// Cache key of the outbound access token.
-fn token_key(repository: &crate::models::PaymentRepository) -> String {
+fn token_key(repository: &crate::models::PaymentRepository, url: &str) -> String {
     use sha2::Digest as _;
 
     let material = serde_json::json!([
         repository.id,
+        url,
         repository.credential_str("bank_client_id"),
-        repository.credential_str("private_key").map(|_| "[set]"),
-        repository.credential_str("bank_client_secret").map(|_| "[set]"),
+        repository.credential_str("private_key"),
+        repository.credential_str("bank_client_secret"),
     ])
     .to_string();
 
@@ -77,7 +80,7 @@ async fn b2b_token(repository: &crate::models::PaymentRepository) -> Result<Stri
     let base_url = base_url(repository)?;
     let client_id = required(repository, "bank_client_id")?;
     let private_key = required(repository, "private_key")?;
-    let cache_key = token_key(repository);
+    let cache_key = token_key(repository, &base_url);
 
     if let Ok(Some(cached)) = RedisService::get_json::<serde_json::Value>(&cache_key).await {
         let expires_at = cached.get("expires_at").and_then(serde_json::Value::as_i64).unwrap_or(0);
@@ -94,7 +97,7 @@ async fn b2b_token(repository: &crate::models::PaymentRepository) -> Result<Stri
     let signature = crate::support::signature::bank_agi_asymmetric(&client_id, &timestamp, &private_key)
         .map_err(|error| GatewayError::new(error.to_string()))?;
 
-    let response = laravel::http::client::post(format!("{base_url}/api/v1.0/access-token/b2b"))
+    let response = laravel::http::client::post(format!("{base_url}{TOKEN_PATH}"))
         .header("Content-Type", "application/json")
         .header("X-CLIENT-KEY", client_id)
         .header("X-TIMESTAMP", timestamp)
@@ -106,6 +109,15 @@ async fn b2b_token(repository: &crate::models::PaymentRepository) -> Result<Stri
 
     let decoded: serde_json::Value = serde_json::from_str(&response.text())
         .map_err(|_| GatewayError::new("AGI token response is invalid"))?;
+
+    if decoded.get("responseCode").and_then(serde_json::Value::as_str) != Some("2007300") {
+        let message = decoded
+            .get("responseMessage")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("AGI access token request failed");
+
+        return Err(GatewayError::new(format!("AGI request failed: {message}")));
+    }
 
     let token = decoded
         .get("accessToken")
@@ -180,23 +192,78 @@ pub fn format_amount(value: &serde_json::Value) -> String {
     format!("{}.{:0<2}", if whole.is_empty() { "0" } else { whole }, fraction)
 }
 
+/// Reuse the deviceId persisted on the order so follow-up calls are seen
+/// by AGI as coming from the same device as the original request.
+fn device_id_from_order(order: &Order) -> Option<String> {
+    let raw = order.request.as_deref()?;
+    let decoded: serde_json::Value = serde_json::from_str(raw).ok()?;
+    decoded
+        .pointer("/additionalInfo/deviceId")
+        .and_then(serde_json::Value::as_str)
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned)
+}
+
 /// Create a QRIS order through AGI.
 pub async fn create_order(
     project: &Project,
     request: &OrderRequest,
 ) -> Result<(Order, OrderCreationResult), GatewayError> {
+    create_order_with_existing(project, request, None).await
+}
+
+/// Create a QRIS order through AGI, or attach a generated QRIS to an existing
+/// unpaid order (mirroring `BankAgiService::order($request, $project, $existingOrder)`).
+pub async fn create_order_with_existing(
+    project: &Project,
+    request: &OrderRequest,
+    existing_order: Option<&Order>,
+) -> Result<(Order, OrderCreationResult), GatewayError> {
+    let mut locked_existing: Option<Order> = None;
+    let mut merged_merchant_order_id = request.merchant_order_id.clone();
+    let mut merged_amount = request.amount;
+    let mut merged_mode = request.mode;
+    let mut merged_repo_id = request.payment_repository_id.clone();
+
+    if let Some(existing) = existing_order {
+        let found = Order::query()
+            .filter(Order::id.eq(existing.id.clone()))
+            .lock_for_update()
+            .first()
+            .await
+            .map_err(|error| GatewayError::new(error.to_string()))?
+            .ok_or_else(|| GatewayError::new("AGI order not found"))?;
+
+        if found.r#type != project.r#type
+            || found.status != Some(OrderStatus::Pending)
+            || found.value.as_deref().is_some_and(|v| !v.is_empty())
+        {
+            return Err(GatewayError::new(
+                "AGI payment can only be created for an unpaid order without a generated QRIS",
+            ));
+        }
+
+        merged_merchant_order_id = found.merchant_order_id();
+        merged_amount = found.amount.to_f64().unwrap_or(0.0);
+        merged_mode = found.mode;
+        if merged_repo_id.is_none() {
+            merged_repo_id = found.payment_repository_id.clone();
+        }
+        locked_existing = Some(found);
+    }
+
     // Messages follow Laravel's validator, as the PHP service reports them.
-    let merchant_order_id = request.merchant_order_id.trim();
+    let merchant_order_id = merged_merchant_order_id.trim();
     if merchant_order_id.is_empty() {
         return Err(GatewayError::new("The merchant order id field is required."));
     }
     if merchant_order_id.len() > 100 {
         return Err(GatewayError::new("The merchant order id field must not be greater than 100 characters."));
     }
-    if request.amount < 0.01 {
+    if merged_amount < 0.01 {
         return Err(GatewayError::new("The payment amount field must be at least 0.01."));
     }
-    if request.amount > 9_999_999_999_999.99 {
+    if merged_amount > 9_999_999_999_999.99 {
         return Err(GatewayError::new("The payment amount field must not be greater than 9999999999999.99."));
     }
     let payment_method = request.payment_method.clone().unwrap_or_default();
@@ -232,13 +299,16 @@ pub async fn create_order(
 
     let repository = PaymentRepositoryService::resolve(
         "bank_agi",
-        Some(request.mode),
-        request.payment_repository_id.as_deref(),
+        Some(merged_mode),
+        merged_repo_id.as_deref(),
     )
     .await?
     .ok_or_else(|| GatewayError::new("AGI Payment Repository Not Found"))?;
 
-    let reference = request.reference(project);
+    let reference = locked_existing
+        .as_ref()
+        .map(|existing| existing.reference.clone())
+        .unwrap_or_else(|| request.reference(project));
     let validity = request.expiry_period.unwrap_or(
         repository
             .credential_str("validity_period")
@@ -249,7 +319,7 @@ pub async fn create_order(
         return Err(GatewayError::new("The expiry period field must be between 1 and 1440."));
     }
 
-    let amount_value = serde_json::json!(request.amount);
+    let amount_value = serde_json::json!(merged_amount);
     let amount = format_amount(&amount_value);
 
     let mut body = serde_json::json!({
@@ -273,6 +343,7 @@ pub async fn create_order(
         }
     }
 
+    crate::support::LogHelper::send_log("Request Order AGI", &body, Some(project.id), "request_order_agi", "SYSTEM").await;
     let response = send_transaction(&repository, GENERATE_PATH, &body, "2001700").await?;
 
     let qr_content = response.get("qrContent").and_then(serde_json::Value::as_str).unwrap_or_default();
@@ -297,34 +368,50 @@ pub async fn create_order(
         expired_at = zoned.timestamp();
     }
 
-    let order_id = OrderIdGenerator::generate().await?;
     let gateway_reference = response.get("referenceNo").and_then(serde_json::Value::as_str).map(str::to_owned);
 
-    let order = laravel::model::create!(Order {
-        id: order_id,
-        payment_repository_id: Some(repository.id.clone()),
-        r#type: project.r#type.clone(),
-        reference: reference.clone(),
-        name: request.customer_name(),
-        payment_method: Some(String::from("AGI_QRIS")),
-        amount: request.amount_decimal(),
-        expired_at: Some(expired_at),
-        value: Some(qr_content.to_owned()),
-        address: None,
-        phone: None,
-        status: Some(OrderStatus::Pending),
-        mode: repository.mode,
-        email: request.email.clone(),
-        request: Some(body.to_string()),
-        response: Some(response.to_string()),
-        callback: None,
-        url: Some(qr_content.to_owned()),
-        return_url: request.return_url.clone().or_else(|| Some(project.callback.clone())),
-        notes: None,
-        gateway_reference,
-        gateway_bill_number: Some(bill_number.to_owned()),
-    })
-    .await?;
+    let order = if let Some(mut order) = locked_existing {
+        laravel::model::update!(order {
+            request: Some(body.to_string()),
+            response: Some(response.to_string()),
+            payment_repository_id: Some(repository.id.clone()),
+            payment_method: Some(String::from("AGI_QRIS")),
+            gateway_reference: gateway_reference,
+            gateway_bill_number: Some(bill_number.to_owned()),
+            value: Some(qr_content.to_owned()),
+            url: Some(qr_content.to_owned()),
+            expired_at: Some(expired_at),
+        })
+        .await?;
+        order
+    } else {
+        let order_id = OrderIdGenerator::generate().await?;
+        laravel::model::create!(Order {
+            id: order_id,
+            payment_repository_id: Some(repository.id.clone()),
+            r#type: project.r#type.clone(),
+            reference: reference.clone(),
+            name: request.customer_name(),
+            payment_method: Some(String::from("AGI_QRIS")),
+            amount: request.amount_decimal(),
+            expired_at: Some(expired_at),
+            value: Some(qr_content.to_owned()),
+            address: None,
+            phone: None,
+            status: Some(OrderStatus::Pending),
+            mode: repository.mode,
+            email: request.email.clone(),
+            request: Some(body.to_string()),
+            response: Some(response.to_string()),
+            callback: None,
+            url: Some(qr_content.to_owned()),
+            return_url: request.return_url.clone().or_else(|| Some(project.callback.clone())),
+            notes: None,
+            gateway_reference,
+            gateway_bill_number: Some(bill_number.to_owned()),
+        })
+        .await?
+    };
 
     OrderService::log_history(
         &order,
@@ -335,6 +422,7 @@ pub async fn create_order(
         None,
     )
     .await?;
+    crate::support::LogHelper::send_log("Response Order AGI", &response, Some(project.id), "response_order_agi", "SYSTEM").await;
 
     let mut link = Some(qr_content.to_owned());
     if request.version.as_deref() == Some("2") {
@@ -375,7 +463,7 @@ async fn send_transaction(
     repository: &crate::models::PaymentRepository,
     path: &str,
     body: &serde_json::Value,
-    _success_code: &str,
+    success_code: &str,
 ) -> Result<serde_json::Value, GatewayError> {
     let base_url = base_url(repository)?;
     let channel_id = required(repository, "channel_id")?;
@@ -427,7 +515,7 @@ async fn send_transaction(
         .get("responseCode")
         .and_then(serde_json::Value::as_str)
         .unwrap_or_default();
-    if !code.starts_with("200") {
+    if code != success_code {
         let message = decoded
             .get("responseMessage")
             .and_then(serde_json::Value::as_str)
@@ -469,16 +557,18 @@ pub async fn check_status(
         bill_number
     };
 
+    let mut info = additional_info(&repository, device_id_from_order(order))?;
+    if let Some(map) = info.as_object_mut() {
+        map.insert("billNumber".into(), serde_json::json!(bill));
+    }
+
     let body = serde_json::json!({
         "originalReferenceNo": order.gateway_reference.clone().unwrap_or_else(|| order.reference.clone()),
         "originalPartnerReferenceNo": order.reference,
         "serviceCode": "18",
         "merchantId": merchant_id,
         "subMerchantId": merchant_id,
-        "additionalInfo": {
-            "merchantId": merchant_id,
-            "billNumber": bill,
-        },
+        "additionalInfo": info,
     });
 
     send_transaction(&repository, QUERY_PATH, &body, "2001800").await
@@ -568,6 +658,16 @@ pub async fn probe_bank(
         )
     };
 
+    let headers = serde_json::json!({
+        "Content-Type": "application/json",
+        "Authorization": format!("Bearer {token}"),
+        "X-TIMESTAMP": timestamp,
+        "X-PARTNER-ID": bank_client_id,
+        "X-EXTERNAL-ID": external_id,
+        "CHANNEL-ID": channel_id,
+        "X-SIGNATURE": signature,
+    });
+
     let url = format!("{base_url}{GENERATE_PATH}");
     let response = laravel::http::client::post(&url)
         .header("Content-Type", "application/json")
@@ -588,6 +688,7 @@ pub async fn probe_bank(
     Ok(serde_json::json!({
         "case": case_name,
         "url": url,
+        "request_headers": headers,
         "request_body": body,
         "bank_response": decoded,
         "raw_response": if decoded.is_some() { serde_json::Value::Null } else { serde_json::Value::String(raw_response) },

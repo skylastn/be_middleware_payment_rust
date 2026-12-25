@@ -21,17 +21,17 @@ pub async fn create_payment(request: Request) -> Response {
         .and_then(serde_json::Value::as_str)
         .unwrap_or_default();
 
-    let order = crate::models::Order::query()
+    let order = match crate::models::Order::query()
         .filter(crate::models::Order::reference.eq(reference))
         .filter(crate::models::Order::r#type.eq(project.r#type.clone()))
         .order_by(crate::models::Order::created_at.desc())
         .first()
-        .await;
-    match order {
-        Ok(Some(_)) => {}
+        .await
+    {
+        Ok(Some(order)) => order,
         Ok(None) => return not_found("Order Not Found"),
         Err(error) => return failed(&error.to_string()),
-    }
+    };
 
     match project.slug_enum() {
         crate::enums::ProjectSlug::Duitku
@@ -39,7 +39,14 @@ pub async fn create_payment(request: Request) -> Response {
         | crate::enums::ProjectSlug::Stripe
         | crate::enums::ProjectSlug::Paprika
         | crate::enums::ProjectSlug::BankAgi => {
-            match crate::services::payment::gateway::create_order(project.slug_enum(), &project, &payload).await {
+            match crate::services::payment::gateway::create_order_payment(
+                project.slug_enum(),
+                &project,
+                &payload,
+                &order,
+            )
+            .await
+            {
                 Ok((_order, result)) => {
                     ApiResponse::success(serde_json::json!(result), "Success", 200).into_response()
                 }

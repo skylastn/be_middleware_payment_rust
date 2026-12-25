@@ -26,7 +26,12 @@ impl ProcessAgiCallbackJob {
 
         connection
             .transaction_with_attempts(3, async |_connection| {
-                let Some(mut order) = Order::find(self.order_id.clone()).await? else {
+                let Some(mut order) = Order::query()
+                    .filter(Order::id.eq(self.order_id.clone()))
+                    .lock_for_update()
+                    .first()
+                    .await?
+                else {
                     return Ok(());
                 };
 
@@ -83,6 +88,25 @@ impl ProcessAgiCallbackJob {
                 Ok::<(), laravel::Error>(())
             })
             .await?;
+
+        Ok(())
+    }
+
+    async fn failed(self, error: &laravel::Error) -> laravel::Result<()> {
+        let payload: serde_json::Value = serde_json::from_str(&self.raw_body)
+            .unwrap_or(serde_json::Value::Null);
+        let context = serde_json::json!({
+            "operation": "agi_callback_queue",
+            "billNumber": payload.pointer("/additionalInfo/billNumber"),
+        });
+        crate::support::LogHelper::send_error_log(
+            &error.to_string(),
+            &context,
+            None,
+            "error_agi_callback_queue",
+            "QUEUE",
+        )
+        .await;
 
         Ok(())
     }

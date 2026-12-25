@@ -98,6 +98,83 @@ impl LogHelper {
 
         SENSITIVE_KEYS.iter().any(|sensitive| normalize(sensitive) == normalized)
     }
+
+    /// Log a redacted informational event, writing to `z__log__{project_id}`
+    /// (or legacy `log__{project_id}`) when `project_id` is provided, matching
+    /// PHP's `LogHelper::sendLog`.
+    pub async fn send_log(message: &str, data: &Value, project_id: Option<i64>, key: &str, ip: &str) {
+        let sanitized = Self::redact_sensitive_data(data);
+        let serialized = match &sanitized {
+            Value::String(text) => text.clone(),
+            other => other.to_string(),
+        };
+
+        if let Some(project_id) = project_id {
+            insert_project_log(project_id, key, &serialized, ip).await;
+        }
+
+        tracing::info!(ip, key, message, data = %serialized);
+    }
+
+    /// Log a redacted error event, writing to `z__log__{project_id}` when
+    /// `project_id` is provided, matching PHP's `LogHelper::sendErrorLog`.
+    pub async fn send_error_log(
+        error_message: &str,
+        context: &Value,
+        project_id: Option<i64>,
+        key: &str,
+        ip: &str,
+    ) {
+        let mut error = json!({
+            "ip": ip,
+            "message": error_message,
+        });
+        if !context.is_null() && context != &json!({}) && context != &json!([]) {
+            error["context"] = context.clone();
+        }
+        let sanitized = Self::redact_sensitive_data(&error);
+
+        if let Some(project_id) = project_id {
+            insert_project_log(project_id, key, &sanitized.to_string(), ip).await;
+        }
+
+        tracing::error!(ip, key, error = %sanitized);
+    }
+}
+
+/// Insert a single row into a project's `z__log__{id}` table (falling back to
+/// the legacy `log__{id}` table), matching PHP's `LogHelper`.
+async fn insert_project_log(project_id: i64, key: &str, value: &str, ip: &str) {
+    let now = laravel::now();
+    let ip = if ip.is_empty() { "UNKNOWN" } else { ip };
+    let primary = format!("z__log__{project_id}");
+    let legacy = format!("log__{project_id}");
+
+    let primary_res = laravel::db::table(primary.as_str())
+        .insert(laravel::db::values! {
+            key: key,
+            value: value,
+            ip: ip,
+            created_at: now.clone(),
+            updated_at: now.clone(),
+        })
+        .await;
+
+    if primary_res.is_err() {
+        let legacy_res = laravel::db::table(legacy.as_str())
+            .insert(laravel::db::values! {
+                key: key,
+                value: value,
+                ip: ip,
+                created_at: now.clone(),
+                updated_at: now,
+            })
+            .await;
+
+        if let Err(err) = legacy_res {
+            tracing::warn!(project_id, error = %err, "Failed to insert log to project table");
+        }
+    }
 }
 
 fn normalize(key: &str) -> String {

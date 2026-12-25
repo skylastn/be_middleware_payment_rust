@@ -182,6 +182,13 @@ pub async fn process_qris_callback(request: &Request) -> Result<serde_json::Valu
             400,
         ));
     }
+    if original_reference_no.len() > 128 {
+        return Err(AgiError::new(
+            "4001901",
+            "Invalid Field Format [originalReferenceNo]",
+            400,
+        ));
+    }
 
     let transaction_status = payload
         .get("latestTransactionStatus")
@@ -195,7 +202,7 @@ pub async fn process_qris_callback(request: &Request) -> Result<serde_json::Valu
         ));
     }
 
-    for field in ["merchantId", "merchantUser", "billNumber"] {
+    for (field, max_len) in [("merchantId", 64), ("merchantUser", 64), ("billNumber", 128)] {
         let value = payload
             .pointer(&format!("/additionalInfo/{field}"))
             .and_then(serde_json::Value::as_str)
@@ -206,6 +213,31 @@ pub async fn process_qris_callback(request: &Request) -> Result<serde_json::Valu
                 format!("Invalid Mandatory Field [additionalInfo.{field}]"),
                 400,
             ));
+        }
+        if value.len() > max_len {
+            return Err(AgiError::new(
+                "4001901",
+                format!("Invalid Field Format [additionalInfo.{field}]"),
+                400,
+            ));
+        }
+    }
+
+    if let Some(amount_obj) = payload.get("amount") {
+        let Some(amount_map) = amount_obj.as_object() else {
+            return Err(AgiError::new("4001901", "Invalid Field Format [amount]", 400));
+        };
+        let Some(raw_value) = amount_map.get("value") else {
+            return Err(AgiError::new("4001902", "Invalid Mandatory Field [amount.value]", 400));
+        };
+        if !is_valid_amount_value(raw_value) {
+            return Err(AgiError::new("4001901", "Invalid Field Format [amount.value]", 400));
+        }
+        let Some(currency) = amount_map.get("currency").and_then(serde_json::Value::as_str) else {
+            return Err(AgiError::new("4001902", "Invalid Mandatory Field [amount.currency]", 400));
+        };
+        if currency != "IDR" {
+            return Err(AgiError::new("4001901", "Invalid Field Format [amount.currency]", 400));
         }
     }
 
@@ -468,6 +500,34 @@ fn normalize_offset(timestamp: &str) -> String {
     }
 
     timestamp.to_owned()
+}
+
+/// `numeric|decimal:0,2|gt:0|max:9999999999999.99` matching `BankAgiController`.
+fn is_valid_amount_value(value: &serde_json::Value) -> bool {
+    let text = match value {
+        serde_json::Value::String(s) => s.clone(),
+        serde_json::Value::Number(n) => n.to_string(),
+        _ => return false,
+    };
+    let trimmed = text.trim();
+    if trimmed.is_empty() || trimmed.contains(['e', 'E', '-', '+']) {
+        return false;
+    }
+    let (whole, frac) = match trimmed.split_once('.') {
+        Some((w, f)) => (w, f),
+        None => (trimmed, ""),
+    };
+    if whole.is_empty()
+        || !whole.chars().all(|c| c.is_ascii_digit())
+        || !frac.chars().all(|c| c.is_ascii_digit())
+        || frac.len() > 2
+    {
+        return false;
+    }
+    match trimmed.parse::<f64>() {
+        Ok(n) => n > 0.0 && n <= 9_999_999_999_999.99,
+        Err(_) => false,
+    }
 }
 
 /// `[a-zA-Z0-9_-]{1,max}`.

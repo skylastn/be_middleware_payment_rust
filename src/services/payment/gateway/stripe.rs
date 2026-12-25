@@ -43,14 +43,20 @@ pub fn to_smallest_unit(amount: f64, currency: &str) -> i64 {
     }
 }
 
+/// Look up a parameter under `stripe.{key}` (nested object or literal dotted
+/// key), then top-level `{key}`, then the repository configuration.
+fn stripe_param(payload: &serde_json::Value, key: &str) -> Option<serde_json::Value> {
+    payload
+        .pointer(&format!("/stripe/{key}"))
+        .or_else(|| payload.get(format!("stripe.{key}")))
+        .or_else(|| payload.get(key))
+        .cloned()
+}
+
 /// Resolve the surcharge of a request, as `resolveSurcharge`.
 pub fn resolve_surcharge(payload: &serde_json::Value, repository: &crate::models::PaymentRepository, raw_amount: f64, currency: &str) -> Surcharge {
     let lookup = |key: &str| -> Option<serde_json::Value> {
-        payload
-            .get(format!("stripe.{key}"))
-            .or_else(|| payload.get(key))
-            .cloned()
-            .or_else(|| repository.credential(key).cloned())
+        stripe_param(payload, key).or_else(|| repository.credential(key).cloned())
     };
 
     let raw_mode = lookup("surcharge_mode")
@@ -158,11 +164,11 @@ pub async fn create_order(
         .unwrap_or_else(|| project.callback.clone());
 
     let surcharge = resolve_surcharge(&request.raw, &repository, raw_amount, &currency);
-    let is_direct = request
-        .raw
-        .get("flow")
-        .and_then(serde_json::Value::as_str)
-        .is_some_and(DirectFlow::is_direct);
+    let flow_value = stripe_param(&request.raw, "flow")
+        .or_else(|| stripe_param(&request.raw, "payment_flow"))
+        .and_then(|value| value.as_str().map(str::to_owned))
+        .unwrap_or_default();
+    let is_direct = DirectFlow::is_direct(&flow_value);
 
     let (order, response) = if is_direct {
         direct_flow(
@@ -434,6 +440,12 @@ async fn direct_flow(
         "metadata": metadata,
     });
 
+    let card_provided_at_create = has_raw_card_data(&request.raw)
+        || request
+            .payment_method
+            .as_deref()
+            .is_some_and(|pm| pm.trim().starts_with("pm_"));
+
     let order = laravel::model::create!(Order {
         id: order_id,
         payment_repository_id: None,
@@ -460,7 +472,39 @@ async fn direct_flow(
     })
     .await?;
 
-    let intent = stripe_post(secret_key, "/v1/payment_intents", &params).await?;
+    crate::support::LogHelper::send_log(
+        "Request Order Stripe",
+        &serde_json::to_value(&order).unwrap_or(serde_json::Value::Null),
+        Some(project.id),
+        "request_order_stripe",
+        "SYSTEM",
+    )
+    .await;
+
+    let mut create_params = params.clone();
+    if card_provided_at_create {
+        let pm_spec = build_payment_method_spec(secret_key, &request.raw).await?;
+        create_params["confirm"] = serde_json::json!(true);
+        if let Some(pm_id) = pm_spec.as_str() {
+            create_params["payment_method"] = serde_json::json!(pm_id);
+        } else if let Some(map) = create_params.as_object_mut()
+            && let Some(spec_map) = pm_spec.as_object()
+        {
+            for (k, v) in spec_map {
+                map.insert(k.clone(), v.clone());
+            }
+        }
+    }
+
+    let intent = stripe_post(secret_key, "/v1/payment_intents", &create_params).await?;
+    crate::support::LogHelper::send_log(
+        "Response Order Stripe",
+        &intent,
+        Some(project.id),
+        "response_order_stripe",
+        "SYSTEM",
+    )
+    .await;
     let client_secret = intent
         .get("client_secret")
         .and_then(serde_json::Value::as_str)
@@ -490,8 +534,24 @@ async fn direct_flow(
     )
     .await?;
 
-    if intent_status == "succeeded" {
-        order.update().status(OrderStatus::Success).await?;
+    if card_provided_at_create && intent_status == "succeeded" {
+        laravel::model::update!(order {
+            status: Some(OrderStatus::Success),
+            payment_method: Some(String::from("card")),
+        })
+        .await?;
+        let cb_params = serde_json::json!({
+            "merchantOrderId": order.merchant_order_id(),
+            "paymentCode": "card",
+            "resultCode": "00",
+        });
+        let _ = crate::jobs::SendMerchantCallback {
+            token: project.value.clone(),
+            params: cb_params,
+            url_callback: project.callback.clone(),
+        }
+        .dispatch()
+        .await;
     }
 
     let mut response = serde_json::json!({
@@ -533,15 +593,184 @@ async fn stripe_post(
         .map_err(|_| GatewayError::new("Stripe returned an invalid response"))?;
 
     if !response.successful() {
+        let error_type = decoded.pointer("/error/type").and_then(serde_json::Value::as_str);
         let message = decoded
             .pointer("/error/message")
             .and_then(serde_json::Value::as_str)
             .unwrap_or("Stripe rejected the request");
 
-        return Err(GatewayError::new(format!("Stripe error: {message}")));
+        let code = if error_type == Some("card_error") { 402 } else { 400 };
+        return Err(GatewayError::with_code(format!("Stripe error: {message}"), code));
     }
 
     Ok(decoded)
+}
+
+fn has_raw_card_data(payload: &serde_json::Value) -> bool {
+    let has_non_empty = |v: Option<&serde_json::Value>| {
+        v.is_some_and(|val| match val {
+            serde_json::Value::String(s) => !s.trim().is_empty(),
+            serde_json::Value::Null => false,
+            _ => true,
+        })
+    };
+
+    has_non_empty(payload.get("card_number"))
+        || has_non_empty(payload.get("cardNumber"))
+        || has_non_empty(payload.get("number"))
+        || has_non_empty(payload.pointer("/stripe/card_number"))
+        || has_non_empty(payload.pointer("/stripe/card/number"))
+        || has_non_empty(payload.pointer("/stripe/card/card_number"))
+        || has_non_empty(payload.pointer("/card/number"))
+        || has_non_empty(payload.pointer("/card/card_number"))
+}
+
+fn extract_card_token(payload: &serde_json::Value) -> Option<String> {
+    let candidates = [
+        stripe_param(payload, "token"),
+        stripe_param(payload, "card_token"),
+        payload.get("tok").cloned(),
+        payload.pointer("/stripe/card/token").cloned(),
+        payload.pointer("/card/token").cloned(),
+    ];
+    for value in candidates.into_iter().flatten() {
+        if let Some(token) = value.as_str().map(str::trim)
+            && token.starts_with("tok_")
+        {
+            return Some(token.to_owned());
+        }
+    }
+    None
+}
+
+async fn create_payment_method_from_token(
+    secret_key: &str,
+    token_id: &str,
+    payload: &serde_json::Value,
+) -> Result<String, GatewayError> {
+    let mut billing = serde_json::Map::new();
+    let name = payload
+        .get("card_holder_name")
+        .or_else(|| payload.get("name"))
+        .or_else(|| payload.get("firstName"))
+        .and_then(serde_json::Value::as_str);
+    if let Some(name) = name.filter(|s| !s.is_empty()) {
+        billing.insert("name".into(), serde_json::json!(name));
+    }
+    if let Some(email) = payload.get("email").and_then(serde_json::Value::as_str).filter(|s| !s.is_empty()) {
+        billing.insert("email".into(), serde_json::json!(email));
+    }
+    if let Some(phone) = payload.get("phone").and_then(serde_json::Value::as_str).filter(|s| !s.is_empty()) {
+        billing.insert("phone".into(), serde_json::json!(phone));
+    }
+    let mut address = serde_json::Map::new();
+    for field in ["line1", "line2", "city", "state", "postal_code", "country"] {
+        let val = payload
+            .get(format!("address_{field}"))
+            .or_else(|| payload.pointer(&format!("/address/{field}")))
+            .and_then(serde_json::Value::as_str);
+        if let Some(val) = val.filter(|s| !s.is_empty()) {
+            address.insert(field.into(), serde_json::json!(val));
+        }
+    }
+    if !address.is_empty() {
+        billing.insert("address".into(), serde_json::Value::Object(address));
+    }
+
+    let mut params = serde_json::json!({
+        "type": "card",
+        "card": {"token": token_id},
+    });
+    if !billing.is_empty() {
+        params["billing_details"] = serde_json::Value::Object(billing);
+    }
+
+    let pm = stripe_post(secret_key, "/v1/payment_methods", &params).await?;
+    pm.get("id")
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_owned)
+        .ok_or_else(|| GatewayError::new("Stripe PaymentMethod creation did not return an id"))
+}
+
+/// Normalize `pm_`, `tok_`, or raw card fields into a Stripe confirm spec.
+async fn build_payment_method_spec(
+    secret_key: &str,
+    payload: &serde_json::Value,
+) -> Result<serde_json::Value, GatewayError> {
+    let pm = payload
+        .get("payment_method")
+        .or_else(|| payload.get("paymentMethod"))
+        .or_else(|| payload.get("payment_method_id"))
+        .or_else(|| payload.get("pm_id"))
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .unwrap_or_default();
+
+    if pm.starts_with("pm_") {
+        return Ok(serde_json::json!(pm));
+    }
+    if pm.starts_with("tok_") {
+        let pm_id = create_payment_method_from_token(secret_key, pm, payload).await?;
+        return Ok(serde_json::json!(pm_id));
+    }
+    if has_raw_card_data(payload) {
+        let card = payload.pointer("/stripe/card").or_else(|| payload.get("card"));
+        let lookup_card = |keys: &[&str]| -> Option<serde_json::Value> {
+            for key in keys {
+                if let Some(v) = payload.get(*key) {
+                    return Some(v.clone());
+                }
+                if let Some(v) = card.and_then(|c| c.get(*key)) {
+                    return Some(v.clone());
+                }
+            }
+            None
+        };
+        let number = lookup_card(&["card_number", "cardNumber", "number"]);
+        let exp_month = lookup_card(&["card_exp_month", "cardExpMonth", "exp_month", "expiryMonth"]);
+        let exp_year = lookup_card(&["card_exp_year", "cardExpYear", "exp_year", "expiryYear"]);
+        let cvc = lookup_card(&["card_cvc", "cardCvc", "cvc", "cvv"]);
+
+        let (Some(number), Some(exp_month), Some(exp_year), Some(cvc)) =
+            (number, exp_month, exp_year, cvc)
+        else {
+            return Err(GatewayError::new("Incomplete card data for server-side tokenization."));
+        };
+
+        let mut token_card = serde_json::json!({
+            "card": {
+                "number": number,
+                "exp_month": exp_month,
+                "exp_year": exp_year,
+                "cvc": cvc,
+            }
+        });
+        if let Some(name) = payload
+            .get("card_holder_name")
+            .or_else(|| payload.get("name"))
+            .or_else(|| payload.get("firstName"))
+            .and_then(serde_json::Value::as_str)
+            .filter(|s| !s.is_empty())
+        {
+            token_card["card"]["name"] = serde_json::json!(name);
+        }
+
+        let token = stripe_post(secret_key, "/v1/tokens", &token_card).await?;
+        let token_id = token
+            .get("id")
+            .and_then(serde_json::Value::as_str)
+            .ok_or_else(|| GatewayError::new("Stripe token creation did not return an id"))?;
+        let pm_id = create_payment_method_from_token(secret_key, token_id, payload).await?;
+        return Ok(serde_json::json!(pm_id));
+    }
+    if let Some(token_id) = extract_card_token(payload) {
+        let pm_id = create_payment_method_from_token(secret_key, &token_id, payload).await?;
+        return Ok(serde_json::json!(pm_id));
+    }
+
+    Err(GatewayError::new(
+        "Provide payment_method (pm_xxx), token (tok_visa etc), or card details (card_number + exp + cvc)",
+    ))
 }
 
 /// Flatten nested JSON into Stripe's `a[b][0][c]` form fields.
@@ -639,43 +868,30 @@ pub async fn confirm_card_payment(
         .and_then(serde_json::Value::as_str)
         .map(str::trim)
         .unwrap_or_default();
-    let token = payload
-        .get("token")
-        .or_else(|| payload.get("card_token"))
-        .and_then(serde_json::Value::as_str)
-        .unwrap_or_default();
-    let card_fields_present = payload.get("card_number").is_some()
-        || payload.get("cardNumber").is_some()
-        || payload.get("number").is_some()
-        || payload
-            .get("card")
-            .and_then(|card| card.get("number").or_else(|| card.get("card_number")))
-            .is_some();
+    let has_token = payment_method.starts_with("pm_")
+        || payment_method.starts_with("tok_")
+        || extract_card_token(payload).is_some();
 
-    if payment_method.is_empty() && token.is_empty() && !card_fields_present {
+    if !has_token && !has_raw_card_data(payload) {
         return Err(GatewayError::new(
             "Provide payment_method (pm_xxx), token (tok_visa etc), or card details (card_number + exp + cvc)",
         ));
     }
 
-    // `pm_` and `tok_` go straight to Stripe; raw card fields are passed as
-    // card data, which Stripe may refuse for the account.
-    let confirm_payload = if !payment_method.is_empty() {
-        serde_json::json!({"payment_method": payment_method})
-    } else if !token.is_empty() {
-        serde_json::json!({"payment_method_data": {"type": "card", "card": {"token": token}}})
+    crate::support::LogHelper::send_log(
+        "Request Confirm Stripe Card",
+        &serde_json::json!({"reference": reference}),
+        Some(project.id),
+        "request_confirm_stripe",
+        "SYSTEM",
+    )
+    .await;
+
+    let pm_spec = build_payment_method_spec(&secret_key, payload).await?;
+    let confirm_payload = if let Some(pm_id) = pm_spec.as_str() {
+        serde_json::json!({"payment_method": pm_id})
     } else {
-        serde_json::json!({
-            "payment_method_data": {
-                "type": "card",
-                "card": {
-                    "number": payload.get("card_number").or_else(|| payload.get("cardNumber")).or_else(|| payload.get("number")),
-                    "exp_month": payload.get("exp_month").or_else(|| payload.get("expMonth")),
-                    "exp_year": payload.get("exp_year").or_else(|| payload.get("expYear")),
-                    "cvc": payload.get("cvc").or_else(|| payload.get("cvv")),
-                },
-            },
-        })
+        pm_spec
     };
 
     let confirmed = stripe_post(
@@ -684,6 +900,15 @@ pub async fn confirm_card_payment(
         &confirm_payload,
     )
     .await?;
+
+    crate::support::LogHelper::send_log(
+        "Response Confirm Stripe Card",
+        &confirmed,
+        Some(project.id),
+        "response_confirm_stripe",
+        "SYSTEM",
+    )
+    .await;
 
     let confirmed_status = confirmed
         .get("status")

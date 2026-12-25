@@ -201,6 +201,119 @@ pub async fn create_order(
     ))
 }
 
+/// Attach a payment method to an existing Duitku order (`DuitkuService::createOrderPaymentDuitku`).
+pub async fn create_order_payment(
+    project: &Project,
+    payload: &serde_json::Value,
+    existing_order: &Order,
+) -> Result<(Order, OrderCreationResult), GatewayError> {
+    let repository = PaymentRepositoryService::resolve(
+        "duitku",
+        Some(existing_order.mode),
+        existing_order.payment_repository_id.as_deref(),
+    )
+    .await?
+    .ok_or_else(|| GatewayError::new("Payment Repository Not Found"))?;
+
+    let config = DuitkuConfig {
+        api_key: repository.credential_str("duitku_mk").unwrap_or_default().to_owned(),
+        merchant_code: repository.credential_str("duitku_mc").unwrap_or_default().to_owned(),
+        sandbox: !existing_order.mode.is_production(),
+    };
+    if config.api_key.is_empty() || config.merchant_code.is_empty() {
+        return Err(GatewayError::new("Duitku repository configuration is incomplete"));
+    }
+
+    let mut params: serde_json::Value = existing_order
+        .request
+        .as_deref()
+        .and_then(|raw| serde_json::from_str(raw).ok())
+        .unwrap_or_else(|| serde_json::json!({}));
+
+    let payment_method = payload
+        .get("paymentMethod")
+        .or_else(|| payload.get("payment_method"))
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_default()
+        .to_owned();
+    params["paymentMethod"] = serde_json::json!(payment_method);
+
+    let merchant_order_id = params
+        .get("merchantOrderId")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or(existing_order.reference.as_str())
+        .to_owned();
+    let payment_amount = params
+        .get("paymentAmount")
+        .map(|value| match value {
+            serde_json::Value::String(text) => text.clone(),
+            other => other.to_string(),
+        })
+        .unwrap_or_else(|| existing_order.amount.to_string());
+
+    use md5::Digest as _;
+    let signature = hex::encode(md5::Md5::digest(
+        format!("{}{}{}{}", config.merchant_code, merchant_order_id, payment_amount, config.api_key)
+            .as_bytes(),
+    ));
+    params["signature"] = serde_json::json!(signature);
+
+    crate::support::LogHelper::send_log(
+        "Request Order Payment Duitku",
+        &params,
+        Some(project.id),
+        "request_order_payment_duitku",
+        "SYSTEM",
+    )
+    .await;
+
+    let response = create_invoice(&config, &params).await?;
+
+    crate::support::LogHelper::send_log(
+        "Response Order Payment Duitku",
+        &response,
+        Some(project.id),
+        "response_order_payment_duitku",
+        "SYSTEM",
+    )
+    .await;
+
+    let global_value = response
+        .get("vaNumber")
+        .or_else(|| response.get("qrString"))
+        .map(|value| match value {
+            serde_json::Value::String(text) => text.clone(),
+            other => other.to_string(),
+        });
+    let payment_url = response
+        .get("paymentUrl")
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_owned);
+
+    let mut order = existing_order.clone();
+    laravel::model::update!(order {
+        request: Some(params.to_string()),
+        payment_method: Some(payment_method),
+        response: Some(response.to_string()),
+        url: payment_url.clone(),
+        value: global_value.clone(),
+        payment_repository_id: Some(repository.id.clone()),
+    })
+    .await?;
+
+    Ok((
+        order,
+        OrderCreationResult {
+            message: String::from("Success Create Order Payment Duitku"),
+            link: payment_url,
+            data: serde_json::json!({
+                "result": response,
+                "value": global_value,
+            }),
+        },
+    ))
+}
+
 /// The v2 inquiry call, used when the request names a payment method.
 async fn create_invoice(
     config: &DuitkuConfig,

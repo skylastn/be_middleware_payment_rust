@@ -75,6 +75,10 @@ pub async fn create_method(request: Request) -> Response {
     if let Err(error) = validate_method_references(input.category_id, &gateway_id).await {
         return error;
     }
+    let image = match process_payment_method_image(input.image.as_deref()).await {
+        Ok(image) => image,
+        Err(message) => return failed(&message),
+    };
 
     let result = PaymentMethod::query()
         .create()
@@ -83,7 +87,7 @@ pub async fn create_method(request: Request) -> Response {
         .category_id(input.category_id)
         .payment_gateway_id(gateway_id)
         .bank_code(input.bank_code.unwrap_or_default())
-        .image(input.image)
+        .image(image)
         .is_active(input.is_active.unwrap_or(true))
         .await;
 
@@ -113,6 +117,10 @@ pub async fn update_method(Params(id): Params<String>, request: Request) -> Resp
     {
         return error;
     }
+    let image = match process_payment_method_image(input.image.as_deref()).await {
+        Ok(image) => image,
+        Err(message) => return failed(&message),
+    };
 
     let mut method = method;
     // A non-nullable column has no "leave unchanged" value, so the update is
@@ -133,7 +141,7 @@ pub async fn update_method(Params(id): Params<String>, request: Request) -> Resp
     if let Some(bank_code) = input.bank_code.as_deref() {
         update = update.bank_code(bank_code);
     }
-    if let Some(image) = input.image.as_deref() {
+    if let Some(image) = image.as_deref() {
         update = update.image(image);
     }
     if let Some(is_active) = input.is_active {
@@ -269,4 +277,62 @@ fn toggle_flag(request: &Request) -> Option<bool> {
 
 fn truthy_flag(value: &str) -> bool {
     matches!(value.to_ascii_lowercase().as_str(), "1" | "true" | "on" | "yes")
+}
+
+/// Mirror `PaymentService::processPaymentMethodImage`:
+/// - Decode `data:image/*;base64,...` URIs, reject SVG, verify PNG/JPEG/WebP magic bytes,
+///   and write to `storage/app/public/payment-methods/pm_<uuid>.<ext>`.
+/// - Strip `/storage/` URL prefixes to store the relative disk path.
+async fn process_payment_method_image(image: Option<&str>) -> Result<Option<String>, String> {
+    let Some(raw) = image.filter(|value| !value.is_empty()) else {
+        return Ok(image.map(str::to_owned));
+    };
+
+    if raw.starts_with("data:image/") {
+        if let Some((header, encoded)) = raw.split_once(";base64,") {
+            if header.to_ascii_lowercase().contains("svg") {
+                return Err(String::from(
+                    "SVG images are not allowed. Use PNG, JPG or WebP.",
+                ));
+            }
+
+            use base64::Engine as _;
+            let bytes = base64::engine::general_purpose::STANDARD
+                .decode(encoded.trim())
+                .map_err(|_| String::from("Invalid image data."))?;
+
+            let ext = if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+                "jpg"
+            } else if bytes.starts_with(&[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]) {
+                "png"
+            } else if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+                "webp"
+            } else {
+                return Err(String::from(
+                    "Unsupported image format. Use PNG, JPG or WebP.",
+                ));
+            };
+
+            let relative = format!("payment-methods/pm_{}.{ext}", uuid::Uuid::new_v4());
+            let disk_path = std::path::Path::new("storage/app/public").join(&relative);
+            if let Some(parent) = disk_path.parent() {
+                tokio::fs::create_dir_all(parent)
+                    .await
+                    .map_err(|error| format!("Failed to create image directory: {error}"))?;
+            }
+            tokio::fs::write(&disk_path, &bytes)
+                .await
+                .map_err(|error| format!("Failed to save payment method image: {error}"))?;
+
+            return Ok(Some(relative));
+        }
+
+        return Ok(Some(raw.to_owned()));
+    }
+
+    if let Some((_, relative)) = raw.rsplit_once("/storage/") {
+        return Ok(Some(relative.to_owned()));
+    }
+
+    Ok(Some(raw.to_owned()))
 }

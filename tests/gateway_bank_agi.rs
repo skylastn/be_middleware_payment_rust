@@ -81,7 +81,7 @@ async fn qris_order_stores_the_qr_and_bill_number(_app: Application) -> laravel:
     let _lock = common::http_lock().await;
     let _http = client::fake()
         .with(
-            "bagiapisandbox.ag.co.id/api/v1.0/access-token/b2b",
+            "bagiapisandbox.ag.co.id/api/v1/bisnap/access-token",
             json!({"responseCode": "2007300", "accessToken": "agi-token", "expiresIn": "900"}),
         )
         .with(

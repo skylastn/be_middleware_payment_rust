@@ -142,3 +142,42 @@ pub async fn create_order(
 
     written.map_err(|error| failure.unwrap_or_else(|| GatewayError::new(error.to_string())))
 }
+
+/// Attach a payment method / generated QRIS to an existing order inside a DB
+/// transaction (used by both `/api/client/order/createPayment` and
+/// `/api/payment/createPayment`).
+pub async fn create_order_payment(
+    slug: ProjectSlug,
+    project: &Project,
+    payload: &serde_json::Value,
+    existing_order: &Order,
+) -> Result<(Order, OrderCreationResult), GatewayError> {
+    let request = OrderRequest::from_payload(payload);
+    let connection = laravel::db::connection("mysql")
+        .map_err(|error| GatewayError::new(error.to_string()))?;
+
+    let mut failure: Option<GatewayError> = None;
+    let written = connection
+        .transaction(async |_connection| {
+            let result = match slug {
+                ProjectSlug::Duitku => duitku::create_order_payment(project, payload, existing_order).await,
+                ProjectSlug::Spnpay => spnpay::create_order_payment(project, payload, existing_order).await,
+                ProjectSlug::Stripe => stripe::create_order(project, &request).await,
+                ProjectSlug::Paprika => paprika::create_order(project, &request).await,
+                ProjectSlug::BankAgi => bank_agi::create_order_with_existing(project, &request, Some(existing_order)).await,
+                other => Err(GatewayError::new(format!(
+                    "Unsupported payment gateway for client checkout: {}",
+                    other.as_str()
+                ))),
+            };
+
+            result.map_err(|error| {
+                let message = error.message.clone();
+                failure = Some(error);
+                laravel::Error::msg(message)
+            })
+        })
+        .await;
+
+    written.map_err(|error| failure.unwrap_or_else(|| GatewayError::new(error.to_string())))
+}

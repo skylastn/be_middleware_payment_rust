@@ -76,6 +76,15 @@ impl AdminAuthService {
             .await
             .map_err(|error| AuthError::Validation(error.to_string()))?;
 
+        crate::jobs::SendAdminOtpMail {
+            email: email.clone(),
+            code: code.clone(),
+            ttl_minutes: ttl_minutes as i64,
+        }
+        .dispatch()
+        .await
+        .map_err(|error| AuthError::Validation(error.to_string()))?;
+
         let expires_at = Utc::now() + chrono::Duration::minutes(ttl_minutes as i64);
 
         Ok(OtpRequested {

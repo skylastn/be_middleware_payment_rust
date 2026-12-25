@@ -162,12 +162,21 @@ async fn execute_stripe(payout: &Payout, mode: PaymentModeType) -> Result<serde_
         .map_err(|_| PayoutError::new("Stripe returned an invalid response"))?;
 
     if !response.successful() {
-        let message = decoded
+        let raw_message = decoded
             .pointer("/error/message")
             .and_then(serde_json::Value::as_str)
             .unwrap_or("Stripe rejected the payout");
+        let message = if raw_message.contains("insufficient funds") || raw_message.contains("balance") {
+            String::from("Platform balance is insufficient.")
+        } else if raw_message.contains("routing_number") || raw_message.contains("account_number") {
+            String::from("Invalid bank account details.")
+        } else if raw_message.contains("currency") {
+            String::from("Currency not supported.")
+        } else {
+            format!("Stripe payout failed: {raw_message}")
+        };
 
-        return Err(PayoutError::new(format!("Stripe error: {message}")));
+        return Err(PayoutError::new(message));
     }
 
     Ok(serde_json::json!({
@@ -200,7 +209,7 @@ async fn log_history(
 }
 
 /// Notify the merchant of a payout outcome, as `sendCallback`.
-async fn send_callback(payout: &Payout, success: bool, error_message: &str) -> laravel::Result<()> {
+pub(crate) async fn send_callback(payout: &Payout, success: bool, error_message: &str) -> laravel::Result<()> {
     let request_data: serde_json::Value = payout
         .request
         .as_deref()

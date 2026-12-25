@@ -121,9 +121,13 @@ pub fn routes(route: &mut Router) {
                     route.get("/user", crate::http::controllers::admin::user_controller::current_user);
                 });
 
-            // Admin OTP login.
-            route.post("/login/request-otp", admin_auth::request_otp);
-            route.post("/login/verify-otp", admin_auth::verify_otp);
+            // Admin OTP login (rate-limited: 10 OTP requests / min, 10 verify attempts / min).
+            route
+                .middleware(Throttle::per_minute(10).bucket("otp"))
+                .group(|route| {
+                    route.post("/login/request-otp", admin_auth::request_otp);
+                    route.post("/login/verify-otp", admin_auth::verify_otp);
+                });
 
             // UAT tools, gated by the `uat` resource.
             route

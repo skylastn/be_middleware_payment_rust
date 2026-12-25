@@ -129,16 +129,16 @@ async fn create_payment_inner(project: &Project, payload: &serde_json::Value) ->
         .and_then(serde_json::Value::as_str)
         .unwrap_or_default();
 
-    let order = Order::query()
+    let Some(order) = Order::query()
         .filter(Order::reference.eq(reference))
         .filter(Order::r#type.eq(project.r#type.clone()))
         .order_by(Order::created_at.desc())
         .first()
         .await
-        .map_err(|error| error.to_string())?;
-    if order.is_none() {
+        .map_err(|error| error.to_string())?
+    else {
         return Err(String::from("Order Not Found"));
-    }
+    };
 
     match project.slug_enum() {
         ProjectSlug::Duitku
@@ -146,7 +146,7 @@ async fn create_payment_inner(project: &Project, payload: &serde_json::Value) ->
         | ProjectSlug::Stripe
         | ProjectSlug::Paprika
         | ProjectSlug::BankAgi => {
-            match gateway::create_order(project.slug_enum(), project, payload).await {
+            match gateway::create_order_payment(project.slug_enum(), project, payload, &order).await {
                 Ok((_order, creation)) => Ok(ApiResponse::success(
                     serde_json::json!(creation),
                     "Success",

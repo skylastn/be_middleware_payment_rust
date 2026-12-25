@@ -134,7 +134,7 @@ async fn a_qr_is_generated_then_queried(_app: Application) -> laravel::Result<()
     let _lock = common::http_lock().await;
     let _http = client::fake()
         .with(
-            "bagiapisandbox.ag.co.id/api/v1.0/access-token/b2b",
+            "bagiapisandbox.ag.co.id/api/v1/bisnap/access-token",
             json!({"responseCode": "2007300", "accessToken": "agi-token", "expiresIn": "900"}),
         )
         .with(
@@ -222,7 +222,7 @@ async fn a_probe_reports_the_bank_answer(_app: Application) -> laravel::Result<(
     let _lock = common::http_lock().await;
     let _http = client::fake()
         .with(
-            "bagiapisandbox.ag.co.id/api/v1.0/access-token/b2b",
+            "bagiapisandbox.ag.co.id/api/v1/bisnap/access-token",
             json!({"responseCode": "2007300", "accessToken": "agi-token", "expiresIn": "900"}),
         )
         .with(

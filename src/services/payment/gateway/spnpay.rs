@@ -105,3 +105,150 @@ pub async fn create_order(
         },
     ))
 }
+
+/// Submit an existing SPNPay order to the chosen payment method
+/// (`SPNPayService::createOrderPaymentSPNPay`).
+pub async fn create_order_payment(
+    project: &Project,
+    payload: &serde_json::Value,
+    existing_order: &Order,
+) -> Result<(Order, OrderCreationResult), GatewayError> {
+    let repo_id = payload
+        .get("paymentGatewayId")
+        .or_else(|| payload.get("paymentRepositoryId"))
+        .and_then(serde_json::Value::as_str);
+
+    let repository = crate::services::PaymentRepositoryService::resolve(
+        "spnpay",
+        Some(existing_order.mode),
+        repo_id,
+    )
+    .await?
+    .ok_or_else(|| GatewayError::new("Payment Repository Not Found"))?;
+
+    let method_key = payload
+        .get("paymentMethod")
+        .or_else(|| payload.get("payment_method"))
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_default()
+        .to_owned();
+
+    let method = crate::models::PaymentMethod::query()
+        .filter(crate::models::PaymentMethod::key.eq(method_key.as_str()))
+        .first()
+        .await
+        .map_err(|error| GatewayError::new(error.to_string()))?;
+    let Some(method) = method else {
+        return Err(GatewayError::new("Sorry Payment Method Unavailable"));
+    };
+
+    let gateway_matches = match method.payment_gateway_id.as_deref() {
+        Some(gateway_id) => crate::models::PaymentGateway::find(gateway_id.to_owned())
+            .await
+            .ok()
+            .flatten()
+            .is_some_and(|gw| gw.key == "spnpay"),
+        None => false,
+    };
+    if !gateway_matches {
+        return Err(GatewayError::new("Sorry Payment Method Unavailable"));
+    }
+
+    let base_url = repository.credential_str("url_spnpay").unwrap_or_default();
+    let secret = repository.credential_str("spnpay_secretkey").unwrap_or_default();
+    let token = repository.credential_str("spnpay_token").unwrap_or_default();
+    let url = format!("{base_url}/{}", method.key);
+
+    let request_order: serde_json::Value = existing_order
+        .request
+        .as_deref()
+        .and_then(|raw| serde_json::from_str(raw).ok())
+        .unwrap_or_else(|| serde_json::json!({}));
+
+    let params = serde_json::json!({
+        "bankCode": method.bank_code,
+        "singleUse": request_order.get("singleUse").cloned().unwrap_or(serde_json::json!(true)),
+        "type": request_order.get("type").cloned().unwrap_or(serde_json::json!("ClosedAmount")),
+        "reference": request_order.get("reference").cloned().unwrap_or(serde_json::json!(existing_order.reference)),
+        "amount": request_order.get("amount").cloned().unwrap_or(serde_json::json!(existing_order.amount.to_f64().unwrap_or(0.0))),
+        "expiryMinutes": request_order.get("expiryMinutes").cloned().unwrap_or(serde_json::json!(60)),
+        "viewName": request_order.get("viewName").cloned().unwrap_or(serde_json::json!("AndalanSoftware")),
+        "additionalInfo": {
+            "callback": format!(
+                "{}/api/payment/callbackSPNPay",
+                laravel::config().app.url.trim_end_matches('/')
+            ),
+        },
+    });
+
+    let signature = {
+        use hmac::{Hmac, Mac};
+        use sha2::Sha512;
+        let mut mac = <Hmac<Sha512> as hmac::digest::KeyInit>::new_from_slice(token.as_bytes())
+            .map_err(|_| GatewayError::new("Invalid SPNPay token"))?;
+        mac.update(format!("{secret}{params}").as_bytes());
+        hex::encode(mac.finalize().into_bytes())
+    };
+
+    crate::support::LogHelper::send_log(
+        "Request Order SPNPay",
+        &serde_json::json!({"url": url, "request": params}),
+        Some(project.id),
+        "request_order_spnpay",
+        "SYSTEM",
+    )
+    .await;
+
+    let response = laravel::http::client::post(&url)
+        .header("On-Key", secret)
+        .header("On-Token", token)
+        .header("On-Signature", signature)
+        .header("Accept", "application/json")
+        .header("Content-Type", "application/json")
+        .json(&params)
+        .send()
+        .await;
+
+    let decoded: serde_json::Value = match response {
+        Ok(res) => serde_json::from_str(&res.text()).unwrap_or(serde_json::Value::Null),
+        Err(error) => serde_json::json!({"error": error.to_string()}),
+    };
+
+    crate::support::LogHelper::send_log(
+        "Response Order SPNPay",
+        &decoded,
+        Some(project.id),
+        "response_order_spnpay",
+        "SYSTEM",
+    )
+    .await;
+
+    let res_data = decoded.get("responseData");
+    let global_value = res_data
+        .and_then(|d| {
+            d.pointer("/virtualAccount/vaNumber")
+                .or_else(|| d.pointer("/qris/content"))
+                .or_else(|| d.pointer("/retail/paymentCode"))
+        })
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_owned);
+
+    let mut order = existing_order.clone();
+    laravel::model::update!(order {
+        request: Some(params.to_string()),
+        payment_method: Some(method_key),
+        payment_repository_id: Some(repository.id.clone()),
+        response: res_data.map(|d| d.to_string()),
+        value: global_value.clone(),
+    })
+    .await?;
+
+    Ok((
+        order,
+        OrderCreationResult {
+            message: String::from("Success Create Order Payment SPNPay"),
+            link: None,
+            data: res_data.cloned().unwrap_or(serde_json::Value::Null),
+        },
+    ))
+}

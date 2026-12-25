@@ -114,6 +114,13 @@ pub async fn handle_payout_webhook(
     })
     .await?;
 
+    let _ = crate::services::payment::payout_service::send_callback(
+        &payout,
+        result.success,
+        &result.gateway_status,
+    )
+    .await;
+
     Ok(payout)
 }
 

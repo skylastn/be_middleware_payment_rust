@@ -205,6 +205,7 @@ pub async fn handle_spnpay(
         "resultCode": result_code,
     });
     let _ = CallbackService::send_callback(&project.value, &mut params, &project.callback).await;
+    dispatch_notification(&order.reference).await;
 
     Ok(order)
 }
@@ -487,12 +488,18 @@ pub async fn handle_stripe(request: &Request, raw_body: &str) -> Result<Option<O
                 .await
                 .map_err(|error| CallbackError::Internal(error.to_string()))?
             {
-                let mut params = serde_json::json!({
+                let params = serde_json::json!({
                     "merchantOrderId": order.merchant_order_id(),
                     "paymentCode": payment_method,
                     "resultCode": "00",
                 });
-                let _ = CallbackService::send_callback(&project.value, &mut params, &project.callback).await;
+                let _ = crate::jobs::SendMerchantCallback {
+                    token: project.value.clone(),
+                    params,
+                    url_callback: project.callback.clone(),
+                }
+                .dispatch()
+                .await;
             }
         } else {
             let mut updated = order.clone();
@@ -500,6 +507,8 @@ pub async fn handle_stripe(request: &Request, raw_body: &str) -> Result<Option<O
                 .await
                 .map_err(|error| CallbackError::Internal(error.to_string()))?;
         }
+
+        dispatch_notification(&order.reference).await;
 
         return Ok(Some(order));
     }
@@ -517,6 +526,7 @@ pub async fn handle_stripe(request: &Request, raw_body: &str) -> Result<Option<O
             })
             .await
             .map_err(|error| CallbackError::Internal(error.to_string()))?;
+            dispatch_notification(&order.reference).await;
 
             return Ok(Some(order));
         }
@@ -591,13 +601,20 @@ pub async fn handle_stripe(request: &Request, raw_body: &str) -> Result<Option<O
                 .map_err(|error| CallbackError::Internal(error.to_string()))?
             && !project.callback.is_empty()
         {
-            let mut params = serde_json::json!({
+            let params = serde_json::json!({
                 "merchantOrderId": order.merchant_order_id(),
                 "paymentCode": "card",
                 "resultCode": "00",
             });
-            let _ = CallbackService::send_callback(&project.value, &mut params, &project.callback).await;
+            let _ = crate::jobs::SendMerchantCallback {
+                token: project.value.clone(),
+                params,
+                url_callback: project.callback.clone(),
+            }
+            .dispatch()
+            .await;
         }
+        dispatch_notification(&order.reference).await;
 
         return Ok(Some(order));
     }
@@ -771,6 +788,7 @@ pub async fn handle_midtrans(payload: &serde_json::Value) -> Result<Order, Callb
         });
         let _ = CallbackService::send_callback(&project.value, &mut params, &project.callback).await;
     }
+    dispatch_notification(&order.reference).await;
 
     Ok(order)
 }

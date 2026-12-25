@@ -4,7 +4,7 @@
 //! and lets the client-side router pick the screen. The shell is reproduced
 //! here, and the built Vite assets are served from `public/build`.
 
-use laravel::http::{File, Redirect, Response};
+use laravel::http::{File, Redirect, Request, Response};
 use laravel::prelude::*;
 use laravel::view::{Html, vite, vite_react_refresh};
 
@@ -15,6 +15,7 @@ pub fn routes(route: &mut Router) {
     // The shell answers the login page, the dashboard, and every admin
     // resource page; the React router decides what to render.
     route.get("/login", backoffice_shell);
+    route.post("/logout", logout);
     route.get("/dashboard", backoffice_shell);
     route.get("/admin/{resource}", backoffice_shell);
     route.get("/admin/{resource}/create", backoffice_shell);
@@ -23,6 +24,17 @@ pub fn routes(route: &mut Router) {
 
     // Vite's built assets.
     route.get("/build/{path}", built_asset);
+}
+
+/// `POST /logout`: revoke the cookie-backed backoffice token and clear it.
+async fn logout(request: Request) -> Response {
+    if let Some(token) = request.cookie("log_viewer_token") {
+        let _ = crate::services::system::token_service::TokenService::revoke(&token).await;
+    }
+
+    Redirect::to("/login")
+        .without_cookie("log_viewer_token")
+        .into_response()
 }
 
 /// The backoffice HTML shell (`backoffice.blade.php`).

@@ -66,7 +66,7 @@ async fn project(_app: &Application) -> laravel::Result<Project> {
 fn fake_agi(qr_response: serde_json::Value) -> client::HttpFake {
     client::fake()
         .with(
-            "bagiapisandbox.ag.co.id/api/v1.0/access-token/b2b",
+            "bagiapisandbox.ag.co.id/api/v1/bisnap/access-token",
             json!({"responseCode": "2007300", "accessToken": "agi-token", "expiresIn": "900"}),
         )
         .with("bagiapisandbox.ag.co.id/snap/api/v1.0/qr/qr-mpm-generate", qr_response)

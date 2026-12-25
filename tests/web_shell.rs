@@ -10,6 +10,25 @@ async fn the_root_redirects_to_the_dashboard(_app: Application) {
 }
 
 #[laravel::test]
+async fn logout_clears_cookie_and_redirects_to_login(_app: Application) {
+    let response = _app
+        .post("/logout")
+        .header("Cookie", "log_viewer_token=not-a-real-token")
+        .await;
+
+    response.assert_redirect_to("/login");
+    let set_cookie = response
+        .headers()
+        .get("set-cookie")
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or_default();
+    assert!(
+        set_cookie.contains("log_viewer_token=") && set_cookie.contains("Max-Age=0"),
+        "expected cleared cookie, got: {set_cookie}"
+    );
+}
+
+#[laravel::test]
 async fn every_backoffice_page_serves_the_shell(_app: Application) {
     for path in [
         "/login",

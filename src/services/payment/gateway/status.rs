@@ -14,12 +14,77 @@ pub async fn check_status(slug: ProjectSlug, order: &Order) -> Result<serde_json
         ProjectSlug::Xendit => xendit(order).await,
         ProjectSlug::Midtrans => midtrans(order).await,
         ProjectSlug::Duitku => duitku(order).await,
+        ProjectSlug::Stripe => stripe(order).await,
         ProjectSlug::BankAgi => super::bank_agi::check_status(order, false).await,
         other => Err(GatewayError::new(format!(
             "Status check is not supported for gateway: {}",
             other.as_str()
         ))),
     }
+}
+
+/// `StripeService::checkStatus`: retrieve either a Checkout Session (with
+/// `payment_intent` expanded) or a PaymentIntent.
+async fn stripe(order: &Order) -> Result<serde_json::Value, GatewayError> {
+    let repository = PaymentRepositoryService::resolve(
+        "stripe",
+        Some(order.mode),
+        order.payment_repository_id.as_deref(),
+    )
+    .await?
+    .ok_or_else(|| GatewayError::new("Payment Repository Not Found"))?;
+
+    let secret_key = repository
+        .credential_str("stripe_secretkey")
+        .unwrap_or_default()
+        .to_owned();
+    if secret_key.is_empty() {
+        return Err(GatewayError::new("Stripe Secret Key Not Configured"));
+    }
+
+    let response_data: serde_json::Value = order
+        .response
+        .as_deref()
+        .and_then(|raw| serde_json::from_str(raw).ok())
+        .unwrap_or(serde_json::Value::Null);
+
+    let object_type = response_data.get("object").and_then(serde_json::Value::as_str);
+    let object_id = response_data.get("id").and_then(serde_json::Value::as_str);
+
+    let url = match (object_type, object_id) {
+        (Some("checkout.session"), Some(id)) => {
+            format!("https://api.stripe.com/v1/checkout/sessions/{id}?expand[]=payment_intent")
+        }
+        (Some("payment_intent"), Some(id)) => {
+            format!("https://api.stripe.com/v1/payment_intents/{id}")
+        }
+        _ => {
+            return Err(GatewayError::new(
+                "Unable to determine Stripe object (checkout.session or payment_intent) for status check on this order",
+            ));
+        }
+    };
+
+    let response = laravel::http::client::get(&url)
+        .header("Authorization", format!("Bearer {secret_key}"))
+        .header("Accept", "application/json")
+        .send()
+        .await
+        .map_err(|error| GatewayError::new(format!("Stripe request failed: {error}")))?;
+
+    let decoded: serde_json::Value = serde_json::from_str(&response.text())
+        .map_err(|_| GatewayError::new("Stripe status inquiry returned an invalid response"))?;
+
+    if !response.successful() {
+        let message = decoded
+            .pointer("/error/message")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("Stripe status inquiry failed");
+
+        return Err(GatewayError::new(format!("Stripe error: {message}")));
+    }
+
+    Ok(decoded)
 }
 
 /// `XenditService::checkStatus`: by invoice id when stored, else by external id.

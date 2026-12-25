@@ -178,6 +178,54 @@ async fn midtrans_status_is_normalized(_app: Application) -> laravel::Result<()>
 }
 
 #[laravel::test]
+async fn stripe_checkout_session_status_is_normalized(_app: Application) -> laravel::Result<()> {
+    let project_type = project_type();
+    let project = project(&_app, &project_type, "stripe").await?;
+    let repository = repository(
+        "stripe",
+        json!({"stripe_secretkey": "sk_test_123"}),
+        PaymentModeType::Sandbox,
+    )
+    .await?;
+    let order = order(
+        &project_type,
+        repository.id.clone(),
+        Some(json!({"object": "checkout.session", "id": "cs_test_123"})),
+    )
+    .await?;
+
+    let _lock = common::http_lock().await;
+    let _http = client::fake().with(
+        "api.stripe.com/v1/checkout/sessions/cs_test_123*",
+        json!({
+            "id": "cs_test_123",
+            "object": "checkout.session",
+            "status": "complete",
+            "payment_status": "paid",
+            "currency": "myr",
+            "amount_total": 100000,
+            "payment_method_types": ["card"],
+            "created": 1735689600
+        }),
+    );
+
+    let response = _app
+        .get(format!("/api/order/checkOrderStatus?reference={}", order.reference))
+        .header("Token", &project.value)
+        .await;
+
+    response.assert_ok();
+    let body: serde_json::Value = response.json();
+    assert_eq!(body["data"]["gateway"], json!("stripe"));
+    assert_eq!(body["data"]["status"], json!("SUCCESS"));
+    assert_eq!(body["data"]["gateway_status"], json!("paid"));
+    assert_eq!(body["data"]["currency"], json!("MYR"));
+    assert_eq!(body["data"]["amount"], json!(1000.0));
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn an_unsupported_gateway_is_rejected(_app: Application) -> laravel::Result<()> {
     let project_type = project_type();
     let project = project(&_app, &project_type, "spnpay").await?;
