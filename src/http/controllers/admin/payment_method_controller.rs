@@ -252,11 +252,12 @@ async fn method_payload(method: PaymentMethod) -> PaymentMethodResponse {
         None => None,
     };
 
-    PaymentMethodResponse::from(crate::models::response::discovery::PaymentMethodView {
+    PaymentMethodResponse::from_view_signed(crate::models::response::discovery::PaymentMethodView {
         method,
         category,
         gateway,
     })
+    .await
 }
 
 /// Read PHP's `boolean('is_active')`: true, "1", "on", "yes", "true".

@@ -154,6 +154,63 @@ pub async fn put_public_bytes(relative: &str, bytes: Vec<u8>) -> Result<(String,
     Ok((format!("/storage/{relative}"), relative))
 }
 
+/// Seconds a presigned media URL stays valid.
+///
+/// The Garage/MinIO bucket behind `AWS_ENDPOINT` disables anonymous access, so every
+/// URL handed to a browser must be signed.
+#[must_use]
+pub fn signed_url_ttl() -> std::time::Duration {
+    std::env::var("MEDIA_SIGNED_URL_TTL")
+        .ok()
+        .and_then(|value| value.trim().parse::<u64>().ok())
+        .filter(|seconds| *seconds > 0)
+        .map_or_else(|| std::time::Duration::from_secs(3600), std::time::Duration::from_secs)
+}
+
+/// Presigned download URL for an object key on the `s3` disk.
+pub async fn signed_url(key: &str) -> Option<String> {
+    let key = key.trim_start_matches('/');
+    if key.is_empty() || key.contains("..") {
+        return None;
+    }
+
+    configured_s3_base_url()?;
+
+    let disk = laravel::storage::disk("s3").ok()?;
+    disk.temporary_url(key, signed_url_ttl()).await.ok()
+}
+
+/// Turn a stored media URL/key into a browser-usable URL.
+///
+/// Stored values are `/storage/<key>` (local disk), a bare key, or a full object URL
+/// built from `AWS_URL`; object URLs are re-signed because the bucket is private.
+pub async fn resolve_url(value: &str) -> String {
+    let value = value.trim();
+    if value.is_empty() {
+        return String::new();
+    }
+
+    if value.starts_with("http://") || value.starts_with("https://") {
+        let Some(base_url) = configured_s3_base_url() else {
+            return value.to_owned();
+        };
+        let base = base_url.trim_end_matches('/');
+        let Some(key) = value.strip_prefix(base).and_then(|rest| rest.strip_prefix('/')) else {
+            return value.to_owned();
+        };
+
+        return signed_url(key).await.unwrap_or_else(|| value.to_owned());
+    }
+
+    if !is_s3_active() {
+        return value.to_owned();
+    }
+
+    let key = value.strip_prefix("/storage/").unwrap_or(value);
+
+    signed_url(key).await.unwrap_or_else(|| value.to_owned())
+}
+
 /// Best-effort deletion of a managed object on either local `public` disk or `s3`/MinIO.
 pub async fn delete_branding_asset(url: &str, storage_prefix: &str, key_prefix: &str) {
     if let Some(filename) = url.strip_prefix(storage_prefix) {

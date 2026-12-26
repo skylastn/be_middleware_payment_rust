@@ -183,9 +183,11 @@ impl BrandingService {
     }
 
     /// Fetch the active branding config (Redis-cached; fails open to defaults).
+    ///
+    /// Stored asset URLs point at a private bucket, so they are re-signed on the way out.
     pub async fn get() -> BrandingConfig {
         if let Ok(Some(cached)) = RedisService::get_json::<BrandingConfig>(BRANDING_CACHE_KEY).await {
-            return cached;
+            return Self::sign_asset_urls(cached).await;
         }
 
         let config = Self::load_from_db().await;
@@ -195,6 +197,18 @@ impl BrandingService {
             Some(BRANDING_CACHE_TTL_SECONDS),
         )
         .await;
+
+        Self::sign_asset_urls(config).await
+    }
+
+    async fn sign_asset_urls(mut config: BrandingConfig) -> BrandingConfig {
+        if !media_storage::is_s3_active() {
+            return config;
+        }
+
+        config.favicon_url = media_storage::resolve_url(&config.favicon_url).await;
+        config.logo_url = media_storage::resolve_url(&config.logo_url).await;
+        config.apple_touch_icon_url = media_storage::resolve_url(&config.apple_touch_icon_url).await;
 
         config
     }

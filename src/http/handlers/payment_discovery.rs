@@ -69,6 +69,20 @@ impl From<PaymentMethodView> for PaymentMethodResponse {
     }
 }
 
+impl PaymentMethodResponse {
+    /// Same payload as [`From<PaymentMethodView>`], with `image_url` signed.
+    ///
+    /// The media bucket disables anonymous access, so the stored key has to be turned
+    /// into a presigned URL when it is handed to a browser.
+    pub async fn from_view_signed(view: PaymentMethodView) -> Self {
+        let stored = view.method.image.clone();
+        let mut response = Self::from(view);
+        response.image_url = signed_image_url(stored.as_deref()).await;
+
+        response
+    }
+}
+
 /// Build the public URL of a stored image, as the resource does.
 fn image_url(image: Option<&str>) -> Option<String> {
     let image = image.filter(|image| !image.is_empty())?;
@@ -82,6 +96,17 @@ fn image_url(image: Option<&str>) -> Option<String> {
     let base = laravel::config().app.url.trim_end_matches('/').to_owned();
 
     Some(format!("{base}/storage/{relative}"))
+}
+
+/// `image_url` with the object re-signed when media lives in a private bucket.
+async fn signed_image_url(image: Option<&str>) -> Option<String> {
+    let image = image.filter(|image| !image.is_empty())?;
+
+    if crate::support::media_storage::is_s3_active() {
+        return Some(crate::support::media_storage::resolve_url(image).await);
+    }
+
+    image_url(Some(image))
 }
 
 /// `GET /api/payment/getPaymentCategory`
@@ -191,7 +216,10 @@ pub async fn get_detail_payment_method(request: Request) -> laravel::Result<Resp
         PaymentDiscoveryService::detail_method(key.as_deref(), gateway_id.as_deref(), only_active, gateway_key.as_deref())
             .await?;
 
-    let payload = detail.map(PaymentMethodResponse::from);
+    let payload = match detail {
+        Some(view) => Some(PaymentMethodResponse::from_view_signed(view).await),
+        None => None,
+    };
 
     Ok(ApiResponse::success(serde_json::json!(payload), "Success", 200).into_response())
 }
@@ -239,12 +267,15 @@ pub async fn show_payment_method(Params(route_id): Params<String>) -> Response {
         .unwrap_or(None);
 
     let payload = match view {
-        Some(view) => PaymentMethodResponse::from(view),
-        None => PaymentMethodResponse::from(PaymentMethodView {
-            method,
-            category: None,
-            gateway: None,
-        }),
+        Some(view) => PaymentMethodResponse::from_view_signed(view).await,
+        None => {
+            PaymentMethodResponse::from_view_signed(PaymentMethodView {
+                method,
+                category: None,
+                gateway: None,
+            })
+            .await
+        }
     };
 
     ApiResponse::success(serde_json::json!(payload), "Success", 200).into_response()

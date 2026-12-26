@@ -79,20 +79,21 @@ async fn favicon() -> Response {
     let branding = BrandingService::get().await;
     let url = branding.favicon_url.trim();
 
-    if let Some(filename) = url.strip_prefix(crate::services::system::branding_service::BRANDING_STORAGE_PREFIX)
-        && let Some((path, content_type)) = BrandingService::resolve_asset_file(filename).await
-        && let Ok(bytes) = tokio::fs::read(path).await
-    {
-        return binary_response(bytes, content_type, "public, max-age=300");
+    if let Some(filename) = url.strip_prefix(crate::services::system::branding_service::BRANDING_STORAGE_PREFIX) {
+        if crate::support::media_storage::is_s3_active()
+            && let Some(signed) = crate::support::media_storage::signed_url(&format!("branding/{filename}")).await
+        {
+            return redirect_no_cache(&signed);
+        }
+        if let Some((path, content_type)) = BrandingService::resolve_asset_file(filename).await
+            && let Ok(bytes) = tokio::fs::read(path).await
+        {
+            return binary_response(bytes, content_type, "public, max-age=300");
+        }
     }
 
     if url.starts_with("http://") || url.starts_with("https://") {
-        let mut response = Redirect::to(url).into_response();
-        response.headers_mut().insert(
-            http::header::CACHE_CONTROL,
-            http::HeaderValue::from_static("no-cache"),
-        );
-        return response;
+        return redirect_no_cache(url);
     }
 
     binary_response(
@@ -102,9 +103,24 @@ async fn favicon() -> Response {
     )
 }
 
+fn redirect_no_cache(url: &str) -> Response {
+    let mut response = Redirect::to(url).into_response();
+    response.headers_mut().insert(
+        http::header::CACHE_CONTROL,
+        http::HeaderValue::from_static("no-cache"),
+    );
+    response
+}
+
 /// `GET /storage/branding/{filename}`: serve uploaded branding images safely
 /// even when the reverse proxy forwards `/storage/` to the container.
 async fn branding_asset(Params(filename): Params<String>) -> Response {
+    if crate::support::media_storage::is_s3_active()
+        && let Some(signed) = crate::support::media_storage::signed_url(&format!("branding/{filename}")).await
+    {
+        return redirect_no_cache(&signed);
+    }
+
     let Some((path, content_type)) = BrandingService::resolve_asset_file(&filename).await else {
         return (StatusCode::NOT_FOUND, "Not Found").into_response();
     };

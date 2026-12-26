@@ -282,7 +282,12 @@ pub async fn get_detail_payment_method(request: Request) -> Response {
         .await
     {
         Ok(detail) => {
-            let payload = detail.map(crate::models::response::payment::PaymentMethodResponse::from);
+            let payload = match detail {
+                Some(view) => Some(
+                    crate::models::response::payment::PaymentMethodResponse::from_view_signed(view).await,
+                ),
+                None => None,
+            };
             ApiResponse::success(serde_json::json!(payload), "Success", 200).into_response()
         }
         Err(error) => {
