@@ -15,6 +15,6 @@ pub use payment::{
 pub use crate::exceptions::{AuthError, GatewayError, PayoutError};
 pub use socket::SocketService;
 pub use system::{
-    AccessService, AdminAuthService, DashboardService, ProjectService, QueueMonitorService, RedisService,
-    TokenService,
+    AccessService, AdminAuthService, BrandingService, DashboardService, ProjectService, QueueMonitorService,
+    RedisService, TokenService,
 };

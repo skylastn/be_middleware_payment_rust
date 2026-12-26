@@ -7,6 +7,10 @@ mod common;
 mod access;
 #[path = "feature/admin/auth.rs"]
 mod auth;
+#[path = "feature/admin/branding.rs"]
+mod branding;
+#[path = "feature/admin/google_auth.rs"]
+mod google_auth;
 #[path = "feature/admin/log_viewer.rs"]
 mod log_viewer;
 #[path = "feature/admin/payment_config.rs"]

@@ -20,6 +20,9 @@ pub fn routes(route: &mut Router) {
     route
         .middleware(Throttle::per_minute(120).bucket("api"))
         .group(|route| {
+            // Public project branding (used by the login/preloader shell).
+            route.get("/branding", crate::http::controllers::admin::branding_controller::public_show);
+
             // Payment discovery.
             route.get("/payment/getPaymentCategory", payment_discovery::get_payment_category);
             route.get("/payment/getPaymentMethod", payment_discovery::get_payment_method);
@@ -127,7 +130,11 @@ pub fn routes(route: &mut Router) {
                 .group(|route| {
                     route.post("/login/request-otp", admin_auth::request_otp);
                     route.post("/login/verify-otp", admin_auth::verify_otp);
+                    route.post("/auth/google/exchange", admin_auth::google_exchange);
+                    route.get("/auth/google/redirect", admin_auth::google_redirect);
+                    route.get("/auth/google/callback", admin_auth::google_callback);
                 });
+            route.get("/auth/google/config", admin_auth::google_config);
 
             // UAT tools, gated by the `uat` resource.
             route
@@ -364,6 +371,16 @@ pub fn routes(route: &mut Router) {
                                     route.put("/{id}", crate::http::controllers::admin::setting_controller::update_setting);
                                     route.delete("/{id}", crate::http::controllers::admin::setting_controller::delete_setting);
                                 });
+                        });
+
+                    route
+                        .prefix("/branding")
+                        .middleware(crate::http::middleware::EnsureAdminRole)
+                        .group(|route| {
+                            route.get("/", crate::http::controllers::admin::branding_controller::show);
+                            route.post("/", crate::http::controllers::admin::branding_controller::update);
+                            route.put("/", crate::http::controllers::admin::branding_controller::update);
+                            route.delete("/reset", crate::http::controllers::admin::branding_controller::reset);
                         });
 
                     // Queue monitor: admins only, as the PHP routes.

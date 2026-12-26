@@ -13,6 +13,7 @@ use crate::models::User;
 use crate::services::system::access_service::AccessService;
 use crate::exceptions::AuthError;
 use crate::services::system::admin_auth_service::AdminAuthService;
+use crate::services::system::google_auth_service::{GoogleAuthService, login_error_redirect};
 use crate::services::system::token_service::TokenService;
 use crate::support::ApiResponse;
 
@@ -95,6 +96,84 @@ pub async fn logout(request: Request) -> laravel::Result<Response> {
     }
 
     Ok(Json(serde_json::json!({ "message": "Logged out." })).into_response())
+}
+
+/// `GET /api/auth/google/config` — tells the login screen whether Google Sign-In is enabled.
+pub async fn google_config(settings: Section<Services>) -> Response {
+    Json(serde_json::json!({
+        "enabled": settings.google_enabled(),
+    }))
+    .into_response()
+}
+
+/// `GET /api/auth/google/redirect` — start OAuth 2.0 Authorization Code + PKCE flow.
+pub async fn google_redirect(settings: Section<Services>) -> Response {
+    let app_url = laravel::config().app.url.clone();
+    match GoogleAuthService::begin_login(&settings, &app_url).await {
+        Ok(url) => laravel::http::Redirect::to(url).into_response(),
+        Err(error) => laravel::http::Redirect::to(login_error_redirect(&error.to_string())).into_response(),
+    }
+}
+
+/// `GET /api/auth/google/callback` — verify Google response and redirect with a one-time exchange code.
+pub async fn google_callback(settings: Section<Services>, request: Request) -> Response {
+    let params: std::collections::HashMap<String, String> = request
+        .uri()
+        .query()
+        .map(|query| url::form_urlencoded::parse(query.as_bytes()).into_owned().collect())
+        .unwrap_or_default();
+
+    if params.contains_key("error") {
+        let message = params
+            .get("error")
+            .filter(|value| value.as_str() == "access_denied")
+            .map(|_| "Google sign-in was cancelled.")
+            .unwrap_or("Google sign-in failed. Please try again.");
+        return laravel::http::Redirect::to(login_error_redirect(message)).into_response();
+    }
+
+    let code = params.get("code").map(String::as_str).unwrap_or("");
+    let state = params.get("state").map(String::as_str).unwrap_or("");
+    let app_url = laravel::config().app.url.clone();
+
+    match GoogleAuthService::handle_callback(code, state, &settings, &app_url).await {
+        Ok(exchange_code) => {
+            let query = url::form_urlencoded::Serializer::new(String::new())
+                .append_pair("google_code", &exchange_code)
+                .finish();
+            laravel::http::Redirect::to(format!("/login?{query}")).into_response()
+        }
+        Err(error) => laravel::http::Redirect::to(login_error_redirect(&error.to_string())).into_response(),
+    }
+}
+
+/// `POST /api/auth/google/exchange` — exchange the single-use code for a Sanctum token + cookie.
+pub async fn google_exchange(settings: Section<Services>, request: Request) -> laravel::Result<Response> {
+    let Ok(raw) = request.json::<serde_json::Value>() else {
+        return Ok(auth_error_response(AuthError::Validation("Invalid login code payload.".into())));
+    };
+    let code = raw.get("code").and_then(serde_json::Value::as_str).unwrap_or("");
+
+    match GoogleAuthService::exchange_login_code(code, &settings).await {
+        Ok(login) => {
+            let user = user_payload(&login.user).await?;
+            let cookie = laravel::cookie::Cookie::new("log_viewer_token", login.token.clone())
+                .max_age(std::time::Duration::from_secs(login.ttl_minutes * 60))
+                .path("/")
+                .http_only(true)
+                .same_site(laravel::cookie::SameSite::Lax)
+                .secure(request.is_secure());
+
+            Ok(Json(LoginResponse {
+                token: login.token,
+                user,
+                expires_at: login.expires_at,
+            })
+            .with_cookie(cookie)
+            .into_response())
+        }
+        Err(error) => Ok(auth_error_response(error)),
+    }
 }
 
 /// Map a service error to the envelope the PHP app returns.

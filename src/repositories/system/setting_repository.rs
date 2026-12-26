@@ -39,4 +39,51 @@ impl SettingRepository {
     pub async fn delete(setting: Setting) -> laravel::Result<()> {
         setting.delete().await
     }
+
+    pub async fn by_prefix(prefix: &str) -> laravel::Result<Vec<Setting>> {
+        let pattern = format!("{prefix}%");
+        Setting::query()
+            .filter(Setting::key.like(&pattern))
+            .order_by(Setting::id.asc())
+            .get()
+            .await
+    }
+
+    pub async fn upsert(key: &str, value: &str) -> laravel::Result<()> {
+        let existing = Setting::query()
+            .filter(Setting::key.eq(key))
+            .order_by(Setting::id.asc())
+            .get()
+            .await?;
+
+        let mut iter = existing.into_iter();
+        if let Some(mut first) = iter.next() {
+            first.update().value(value.to_owned()).await?;
+            for duplicate in iter {
+                let _ = duplicate.delete().await;
+            }
+        } else {
+            Setting::query()
+                .create()
+                .key(key.to_owned())
+                .value(value.to_owned())
+                .await?;
+        }
+
+        Ok(())
+    }
+
+    pub async fn delete_keys(keys: &[&str]) -> laravel::Result<()> {
+        for key in keys {
+            let rows = Setting::query()
+                .filter(Setting::key.eq(*key))
+                .get()
+                .await?;
+            for row in rows {
+                row.delete().await?;
+            }
+        }
+
+        Ok(())
+    }
 }

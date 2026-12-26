@@ -9,6 +9,9 @@ pub enum AuthError {
     /// The account cannot use the backoffice.
     #[error("{0}")]
     Unauthorized(String),
+    /// The account is authenticated externally but denied backoffice access.
+    #[error("{0}")]
+    Forbidden(String),
 }
 
 impl AuthError {
@@ -17,6 +20,7 @@ impl AuthError {
         match self {
             Self::Validation(_) => 422,
             Self::Unauthorized(_) => 401,
+            Self::Forbidden(_) => 403,
         }
     }
 }

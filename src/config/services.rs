@@ -58,6 +58,20 @@ pub struct Services {
     /// `127.0.0.1`, and `localhost` (so container health checks work in production).
     #[env("TRUSTED_HOSTS")]
     pub trusted_hosts_raw: Option<String>,
+    /// Google OAuth 2.0 client ID for backoffice sign-in (`GOOGLE_CLIENT_ID`).
+    #[env("GOOGLE_CLIENT_ID")]
+    pub google_client_id: Option<String>,
+    /// Google OAuth 2.0 client secret for backoffice sign-in (`GOOGLE_CLIENT_SECRET`).
+    #[env("GOOGLE_CLIENT_SECRET")]
+    pub google_client_secret: Option<String>,
+    /// Google OAuth 2.0 redirect URI (`GOOGLE_REDIRECT_URI`). Defaults to
+    /// `{APP_URL}/api/auth/google/callback` when unset.
+    #[env("GOOGLE_REDIRECT_URI")]
+    pub google_redirect_uri: Option<String>,
+    /// Optional comma-separated list of allowed Google email domains
+    /// (`GOOGLE_ALLOWED_DOMAINS`). Empty allows any verified email in `users`.
+    #[env("GOOGLE_ALLOWED_DOMAINS")]
+    pub google_allowed_domains_raw: Option<String>,
 }
 
 impl Services {
@@ -119,6 +133,31 @@ impl Services {
         }
 
         hosts
+    }
+
+    /// True when both Google OAuth client ID and secret are configured.
+    pub fn google_enabled(&self) -> bool {
+        self.google_client_id.as_deref().is_some_and(|v| !v.trim().is_empty())
+            && self.google_client_secret.as_deref().is_some_and(|v| !v.trim().is_empty())
+    }
+
+    /// Resolve the Google OAuth callback URL, falling back to `{APP_URL}/api/auth/google/callback`.
+    pub fn resolved_google_redirect_uri(&self, app_url: &str) -> String {
+        if let Some(uri) = self.google_redirect_uri.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
+            return uri.to_owned();
+        }
+        format!("{}/api/auth/google/callback", app_url.trim_end_matches('/'))
+    }
+
+    /// Optional domain allow-list for Google Sign-In emails (lowercased).
+    pub fn google_allowed_domains(&self) -> Vec<String> {
+        self.google_allowed_domains_raw
+            .as_deref()
+            .unwrap_or("")
+            .split(',')
+            .map(|domain| domain.trim().trim_start_matches('@').to_ascii_lowercase())
+            .filter(|domain| !domain.is_empty())
+            .collect()
     }
 }
 
