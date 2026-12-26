@@ -1,6 +1,6 @@
 //! Gateway history parity (`GatewayHistoryService::fetchHistory`).
 
-mod common;
+use crate::common;
 
 use app::enums::PaymentModeType;
 use app::models::{PaymentGateway, PaymentRepository};

@@ -3,7 +3,7 @@
 //! Run with `--test-threads=1`: the HTTP fake is process-wide, so tests that
 //! fake the same bank URLs must not overlap.
 
-mod common;
+use crate::common;
 
 use app::enums::{AccessResource, AccessScope, PaymentModeType, UserRole};
 use app::models::{AccessRole, AccessRolePermission, PaymentGateway, PaymentRepository, User};

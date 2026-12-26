@@ -3,7 +3,7 @@
 //! Each adapter stores the order with the gateway's URL and value, so the
 //! tests check the order row as well as the response.
 
-mod common;
+use crate::common;
 
 use app::enums::{OrderStatus, PaymentModeType};
 use app::models::{Order, PaymentGateway, PaymentRepository, Project};

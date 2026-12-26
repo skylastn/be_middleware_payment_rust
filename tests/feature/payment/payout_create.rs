@@ -1,6 +1,6 @@
 //! Payout creation (`POST /api/payout/create`) and `POST /api/order/set-success`.
 
-mod common;
+use crate::common;
 
 use app::enums::{OrderStatus, PaymentModeType, PayoutGateway, TransferStatus};
 use app::models::{Order, PaymentGateway, PaymentRepository, Payout, PayoutHistory, Project};

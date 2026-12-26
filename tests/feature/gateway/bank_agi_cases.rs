@@ -4,7 +4,7 @@
 //! file runs its cases serially (`--test-threads=1`) and each case uses its own
 //! repository. The QRIS success path lives in `gateway_bank_agi.rs`.
 
-mod common;
+use crate::common;
 
 use app::enums::PaymentModeType;
 use app::models::{PaymentGateway, PaymentRepository, Project};

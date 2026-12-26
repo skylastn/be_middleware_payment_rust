@@ -49,6 +49,10 @@ pub struct Services {
     /// reads it. When unset, the prefix is derived from `APP_NAME`.
     #[env("REDIS_PREFIX")]
     pub redis_prefix: Option<String>,
+    /// Comma-separated reverse proxy IPs, CIDRs, `*`, or `none`
+    /// (`TRUSTED_PROXIES`, matching PHP's `config/trustedproxy.php`).
+    #[env("TRUSTED_PROXIES", default = "*")]
+    pub trusted_proxies_raw: String,
 }
 
 impl Services {
@@ -58,6 +62,22 @@ impl Services {
             .split(',')
             .map(|host| host.trim().to_lowercase())
             .filter(|host| !host.is_empty())
+            .collect()
+    }
+
+    /// Trusted proxy addresses/CIDRs for `X-Forwarded-*` headers.
+    /// `none` / `false` returns an empty list (trust no proxies).
+    pub fn trusted_proxies(&self) -> Vec<String> {
+        let trimmed = self.trusted_proxies_raw.trim();
+        if trimmed.eq_ignore_ascii_case("none") || trimmed.eq_ignore_ascii_case("false") {
+            return Vec::new();
+        }
+
+        trimmed
+            .split(',')
+            .map(str::trim)
+            .filter(|entry| !entry.is_empty())
+            .map(str::to_owned)
             .collect()
     }
 }

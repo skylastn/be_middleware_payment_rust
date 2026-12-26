@@ -88,7 +88,7 @@ if ! docker network inspect "$CLUSTER_NET" >/dev/null 2>&1; then
 fi
 
 # 2. Ensure host directories exist and are writable by container user `app` (uid 1000)
-mkdir -p storage/logs storage/app/public/payment-methods
+mkdir -p storage/logs storage/app/private storage/app/public/payment-methods
 chmod -R 777 storage 2>/dev/null || true
 
 # 3. Resolve image according to build mode
@@ -120,6 +120,7 @@ COMMON_FLAGS=(
 COMMON_MOUNTS=(
     -v "$PROJECT_DIR/.env:/var/www/app/.env:ro"
     -v "$PROJECT_DIR/storage/logs:/var/www/app/storage/logs"
+    -v "$PROJECT_DIR/storage/app/private:/var/www/app/storage/app/private"
     -v "$PROJECT_DIR/storage/app/public:/var/www/app/storage/app/public"
 )
 
@@ -131,6 +132,7 @@ COMMON_ENVS=(
     -e "SERVER_PORT=8000"
     -e "DB_HOST=${DOCKER_DB_HOST:-${DB_HOST:-127.0.0.1}}"
     -e "REDIS_HOST=${DOCKER_REDIS_HOST:-${REDIS_HOST:-127.0.0.1}}"
+    -e "RABBITMQ_HOST=${DOCKER_RABBITMQ_HOST:-${RABBITMQ_HOST:-localhost}}"
 )
 
 connect_network_if_needed() {

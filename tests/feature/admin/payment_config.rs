@@ -3,7 +3,7 @@
 //! Includes the credential-exposure rule: `payment_repositories.value` is
 //! returned to admins only.
 
-mod common;
+use crate::common;
 
 use app::enums::{OrderStatus, PaymentModeType, UserRole};
 use app::models::{Order, PaymentGateway, PaymentRepository, Setting, User};

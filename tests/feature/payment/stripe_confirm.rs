@@ -1,6 +1,6 @@
 //! `POST /api/order/stripe/confirm` parity.
 
-mod common;
+use crate::common;
 
 use app::enums::{OrderStatus, PaymentModeType};
 use app::models::{Order, PaymentGateway, PaymentRepository, Project};

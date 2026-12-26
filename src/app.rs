@@ -13,6 +13,8 @@ pub fn configure() -> ApplicationBuilder {
             // The Redis queue with the PHP app's key layout and payloads, so
             // both apps share one queue during the cutover.
             crate::queue::register(app);
+            // Register the PHP-compatible `smtp` mail driver.
+            crate::mail::register(app);
         })
         .with_commands(|commands, _| {
             commands.add::<crate::console::prune_expired_tokens::PruneExpiredTokens>();
@@ -26,7 +28,14 @@ pub fn configure() -> ApplicationBuilder {
         .with_routing(|routing, _| {
             routing.web(routes::web::routes).api(routes::api::routes).health("/up");
         })
-        .with_middleware(|middleware, _| {
+        .with_middleware(|middleware, config| {
+            // Trust reverse-proxy headers according to `TRUSTED_PROXIES` (matching PHP).
+            let proxies = config
+                .section::<crate::config::services::Services>()
+                .trusted_proxies();
+            if let Err(error) = middleware.try_trust_proxies(&proxies) {
+                tracing::warn!("invalid TRUSTED_PROXIES entry; leaving proxy trust unset: {error}");
+            }
             // Answer preflight requests and add the headers of `config/cors.php`.
             middleware.global.append(laravel::http::middleware::HandleCors::default());
             middleware.web(|web| {

@@ -1,5 +1,6 @@
 /target
+!.env.example
 .env
-.env.testing
+.env.*
 /storage/framework/sessions/*
 !/storage/framework/sessions/.gitignore

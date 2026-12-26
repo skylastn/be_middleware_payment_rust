@@ -4,7 +4,7 @@
 //! token are process/Redis-wide, so separate cases live in separate files
 //! (`gateway_bank_agi_cases.rs` holds the rejection paths).
 
-mod common;
+use crate::common;
 
 use app::enums::{OrderStatus, PaymentModeType};
 use app::models::{Order, PaymentGateway, PaymentRepository, Project};

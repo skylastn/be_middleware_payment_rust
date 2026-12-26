@@ -13,8 +13,14 @@ pub fn redis(env: &Env) -> Redis {
     let mut redis = Redis::from_env(env);
 
     if let Some(url) = redis_url(env) {
-        redis.add_connection("default", ConnectionConfig::new(url.clone()).database(redis_db(env, 0)));
-        redis.add_connection("cache", ConnectionConfig::new(url).database(redis_db(env, env.get("REDIS_CACHE_DB").unwrap_or(1))));
+        redis.add_connection(
+            "default",
+            ConnectionConfig::new(url.clone()).database(redis_default_db(env)),
+        );
+        redis.add_connection(
+            "cache",
+            ConnectionConfig::new(url).database(redis_cache_db(env)),
+        );
     }
 
     redis
@@ -57,8 +63,16 @@ pub fn percent_encode_userinfo(input: &str) -> String {
     out
 }
 
-fn redis_db(env: &Env, fallback: u32) -> u32 {
-    env.get("REDIS_DB").unwrap_or(fallback)
+/// Default Redis database index (`REDIS_DB`, matching PHP's default `0`).
+pub fn redis_default_db(env: &Env) -> u32 {
+    env.get("REDIS_DB").unwrap_or(0)
+}
+
+/// Cache Redis database index (`REDIS_CACHE_DB`, matching PHP's default `1`),
+/// independent of `REDIS_DB` so cache flushes never wipe queues, sessions, or
+/// order counters.
+pub fn redis_cache_db(env: &Env) -> u32 {
+    env.get("REDIS_CACHE_DB").unwrap_or(1)
 }
 
 /// The key prefix Laravel's Redis facade adds to every key it touches.

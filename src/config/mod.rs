@@ -6,6 +6,7 @@
 
 pub mod cors;
 pub mod database;
+pub mod mail;
 pub mod rabbitmq;
 pub mod redis;
 pub mod services;
@@ -23,6 +24,7 @@ pub fn register(config: &mut Config, env: &Env) {
         .unwrap_or_default();
     config.cors = cors::cors(env, &app_url);
     config.set(services::services(env));
+    mail::register(config, env);
     queue::register(config, env);
     cache::register(config);
 }

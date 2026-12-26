@@ -1,6 +1,6 @@
 //! SPNPay and Stripe adapter parity.
 
-mod common;
+use crate::common;
 
 use app::enums::{OrderStatus, PaymentModeType, SurchargeMode};
 use app::models::{PaymentGateway, PaymentRepository, Project};

@@ -4,7 +4,7 @@
 //! and the callback then fetches the authoritative status from Midtrans's API.
 //! The outbound call is faked, so the tests never reach the network.
 
-mod common;
+use crate::common;
 
 use app::enums::{OrderStatus, PaymentModeType};
 use app::models::{Order, PaymentGateway, PaymentMethod, PaymentRepository, Project};

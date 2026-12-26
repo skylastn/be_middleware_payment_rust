@@ -1,6 +1,6 @@
 //! Merchant order endpoints (`/api/order/*`) behind the project token.
 
-mod common;
+use crate::common;
 
 use app::enums::{OrderStatus, PaymentModeType};
 use app::models::{Order, PaymentGateway, PaymentRepository, Project};

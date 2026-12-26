@@ -1,10 +1,14 @@
-//! Unit tests separated from `src/` for a clean layout like PHP's `tests/Unit`.
+//! Unit tests grouped by feature, mirroring PHP's `tests/Unit` layout.
 
-#[path = "unit/config_database.rs"]
-mod config_database;
-#[path = "unit/config_rabbitmq.rs"]
-mod config_rabbitmq;
-#[path = "unit/config_redis.rs"]
-mod config_redis;
-#[path = "unit/queue_php_value.rs"]
-mod queue_php_value;
+#[path = "unit/config/mod.rs"]
+mod config;
+#[path = "unit/enums/mod.rs"]
+mod enums;
+#[path = "unit/exceptions/mod.rs"]
+mod exceptions;
+#[path = "unit/order/mod.rs"]
+mod order;
+#[path = "unit/queue/mod.rs"]
+mod queue;
+#[path = "unit/security/mod.rs"]
+mod security;

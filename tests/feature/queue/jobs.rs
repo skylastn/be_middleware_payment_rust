@@ -3,7 +3,7 @@
 //! The `sync` connection runs a job as soon as it is dispatched, so these
 //! tests need no worker process.
 
-mod common;
+use crate::common;
 
 use app::jobs::{SendMerchantCallback, SendNotificationJob};
 use laravel::queue;

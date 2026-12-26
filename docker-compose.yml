@@ -25,6 +25,7 @@ services:
     volumes:
       - ./.env:/var/www/app/.env:ro
       - ./storage/logs:/var/www/app/storage/logs
+      - ./storage/app/private:/var/www/app/storage/app/private
       - ./storage/app/public:/var/www/app/storage/app/public
     extra_hosts:
       - "host.docker.internal:host-gateway"
@@ -43,6 +44,7 @@ services:
       - SERVER_PORT=8000
       - DB_HOST=${DOCKER_DB_HOST:-${DB_HOST:-127.0.0.1}}
       - REDIS_HOST=${DOCKER_REDIS_HOST:-${REDIS_HOST:-127.0.0.1}}
+      - RABBITMQ_HOST=${DOCKER_RABBITMQ_HOST:-${RABBITMQ_HOST:-localhost}}
     networks:
       - middleware-payment-rust
 

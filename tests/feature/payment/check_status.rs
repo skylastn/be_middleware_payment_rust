@@ -1,6 +1,6 @@
 //! `GET /api/order/checkOrderStatus`: gateway inquiry plus normalization.
 
-mod common;
+use crate::common;
 
 use app::enums::{OrderStatus, PaymentModeType};
 use app::models::{Order, PaymentGateway, PaymentRepository, Project};

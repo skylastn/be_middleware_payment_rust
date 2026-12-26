@@ -8,6 +8,7 @@ pub mod config;
 pub mod enums;
 pub mod exceptions;
 pub mod http;
+pub mod mail;
 pub mod queue;
 pub mod routes;
 pub mod support;

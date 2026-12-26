@@ -1,6 +1,6 @@
 //! Paprika adapter parity: the B2B token, QRIS, and VA flows.
 
-mod common;
+use crate::common;
 
 use app::enums::{OrderStatus, PaymentModeType};
 use app::models::{Order, PaymentGateway, PaymentMethod, PaymentRepository, Project};
