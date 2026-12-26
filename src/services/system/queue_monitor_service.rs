@@ -113,6 +113,49 @@ impl QueueMonitorService {
                 overview.scheduled = db_jobs_count(false, true, now).await?;
                 overview.reserved = db_jobs_count(true, false, now).await?;
             }
+            "rabbitmq" => {
+                if let Some(laravel::config::queue::ConnectionConfig::Custom(custom)) =
+                    queue_config.connections.get("rabbitmq")
+                {
+                    let queue_name = custom.queue.clone();
+                    overview.default_queue = queue_name.clone();
+                    if let Ok(settings) =
+                        laravel::config::DriverSettings::downcast::<crate::config::rabbitmq::RabbitMqSettings>(
+                            custom.settings.as_ref(),
+                            "queue connection `rabbitmq`",
+                        )
+                    {
+                        let driver = crate::queue::rabbitmq_driver::RabbitMqDriver::new(settings.clone());
+                        let mut status = "disconnected";
+                        let mut error_message: Option<String> = None;
+                        match laravel::queue::Driver::sizes(&driver, &queue_name).await {
+                            Ok(Some(sizes)) => {
+                                overview.pending = sizes.pending as i64;
+                                status = "connected";
+                            }
+                            Ok(None) => {
+                                status = "connected";
+                            }
+                            Err(error) => {
+                                error_message = Some(error.to_string());
+                            }
+                        }
+                        let mut details = serde_json::json!({
+                            "status": status,
+                            "host": settings.host,
+                            "port": settings.port,
+                            "vhost": settings.vhost,
+                            "default_queue": queue_name,
+                            "exchange": settings.exchange,
+                            "exchange_type": settings.exchange_type,
+                        });
+                        if let Some(error_message) = error_message {
+                            details["error"] = Value::String(error_message);
+                        }
+                        overview.details = details;
+                    }
+                }
+            }
             _ => {}
         }
 
@@ -468,6 +511,16 @@ async fn requeue(connection: &str, queue: &str, payload: &str) -> laravel::Resul
                 })
                 .await
                 .map(drop)
+        }
+        ConnectionConfig::Custom(custom) if custom.driver.eq_ignore_ascii_case("rabbitmq") => {
+            let settings = laravel::config::DriverSettings::downcast::<
+                crate::config::rabbitmq::RabbitMqSettings,
+            >(custom.settings.as_ref(), "queue connection `rabbitmq`")?
+            .clone();
+            let driver = crate::queue::rabbitmq_driver::RabbitMqDriver::new(settings)
+                .connection_name(connection);
+
+            driver.push(queue, envelope, std::time::Duration::ZERO).await
         }
         other => Err(laravel::Error::msg(format!(
             "a failed job on the `{}` connection can't be pushed back",

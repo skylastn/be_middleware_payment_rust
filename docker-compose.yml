@@ -1,0 +1,57 @@
+services:
+  middleware-payment-rust:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: ${APP_DOCKER_IMAGE:-middleware-payment-rust:${APP_ENV:-prod}}
+    container_name: middleware-payment-rust-${APP_ENV:-prod}
+    # Single-container mode: supervisord runs web, 2 queue workers, and scheduler
+    # (see deploy/supervisor-docker.conf). For multi-container deployment, use
+    # `make cluster-up` (scripts/docker-run-cluster.sh).
+    ports:
+      - "${SERVER_PORT:-2010}:8000"
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          memory: 2G
+          cpus: '2.0'
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
+        mode: non-blocking
+    volumes:
+      - ./.env:/var/www/app/.env:ro
+      - ./storage/logs:/var/www/app/storage/logs
+      - ./storage/app/public:/var/www/app/storage/app/public
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8000/api/version || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 15s
+    stop_grace_period: 15s
+    environment:
+      - TZ=${TZ:-UTC}
+      - APP_TIMEZONE=${APP_TIMEZONE:-UTC}
+      - DB_TIMEZONE=${DB_TIMEZONE:-+00:00}
+      - SERVER_HOST=0.0.0.0
+      - SERVER_PORT=8000
+      - DB_HOST=${DOCKER_DB_HOST:-${DB_HOST:-127.0.0.1}}
+      - REDIS_HOST=${DOCKER_REDIS_HOST:-${REDIS_HOST:-127.0.0.1}}
+    networks:
+      - middleware-payment-rust
+
+networks:
+  middleware-payment-rust:
+    driver: bridge
+
+  # Optional external network for sibling DB/Redis containers (attached manually
+  # or via scripts/docker-run-cluster.sh when DB_NETWORK/REDIS_NETWORK is set).
+  external-db:
+    external: true
+    name: ${DB_NETWORK:-docker_general_resource_default}

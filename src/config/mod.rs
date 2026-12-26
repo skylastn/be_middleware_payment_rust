@@ -6,6 +6,7 @@
 
 pub mod cors;
 pub mod database;
+pub mod rabbitmq;
 pub mod redis;
 pub mod services;
 
@@ -64,5 +65,16 @@ mod queue {
                 None => std::time::Duration::from_secs(5).into(),
             });
         }
+
+        // Register PHP-compatible RabbitMQ connection so `QUEUE_CONNECTION=rabbitmq`
+        // works out of the box with the same `RABBITMQ_*` variables.
+        let rabbitmq = crate::config::rabbitmq::RabbitMqSettings::from_env(env);
+        let default_queue = rabbitmq.queue.clone();
+        config.queue.add_connection(
+            "rabbitmq",
+            ConnectionConfig::custom("rabbitmq")
+                .queue(default_queue)
+                .settings(rabbitmq),
+        );
     }
 }

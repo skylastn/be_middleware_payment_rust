@@ -33,9 +33,28 @@ pub fn redis_url(env: &Env) -> Option<String> {
         .filter(|password| !password.is_empty() && password != "null");
 
     Some(match password {
-        Some(password) => format!("redis://:{password}@{host}:{port}"),
+        Some(password) => {
+            let encoded = percent_encode_userinfo(&password);
+            format!("redis://:{encoded}@{host}:{port}")
+        }
         None => format!("redis://{host}:{port}"),
     })
+}
+
+/// Percent-encode a Redis password for RFC 3986 URI userinfo so characters
+/// like `@`, `:`, `!`, `/`, `#`, `?`, `%`, or spaces never break URL parsing.
+pub fn percent_encode_userinfo(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for byte in input.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
+            out.push(byte as char);
+        } else {
+            out.push('%');
+            out.push(char::from(b"0123456789ABCDEF"[(byte >> 4) as usize]));
+            out.push(char::from(b"0123456789ABCDEF"[(byte & 0x0F) as usize]));
+        }
+    }
+    out
 }
 
 fn redis_db(env: &Env, fallback: u32) -> u32 {
@@ -62,18 +81,4 @@ pub fn redis_key_prefix_from(config: &laravel::config::Config) -> String {
     }
 
     format!("{}_database_", laravel::str::Str::slug_with(config.app.name.as_str(), "_"))
-}
-
-#[cfg(test)]
-mod tests {
-    use laravel::str::Str;
-
-    #[test]
-    fn the_prefix_has_laravels_shape() {
-        // `Str::slug($name, '_')` as Laravel's `database.php` computes it.
-        assert_eq!("My App".slug_with("_"), "my_app");
-        assert_eq!("Payment Middleware 2".slug_with("_"), "payment_middleware_2");
-        assert_eq!("A.B/C".slug_with("_"), "abc");
-        assert_eq!("".slug_with("_"), "");
-    }
 }

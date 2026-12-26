@@ -9,10 +9,14 @@
 
 pub mod php_job;
 pub mod php_key;
+pub mod php_rabbitmq_job;
 pub mod php_redis_job;
 pub mod php_value;
+pub mod rabbitmq_driver;
 pub mod redis_driver;
 
 pub use php_job::PhpJob;
+pub use php_rabbitmq_job::PhpRabbitMqJob;
 pub use php_redis_job::PhpRedisJob;
+pub use rabbitmq_driver::RabbitMqDriver;
 pub use redis_driver::{PhpRedisDriver, register};

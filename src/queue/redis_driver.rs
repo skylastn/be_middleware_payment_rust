@@ -267,7 +267,7 @@ impl Driver for PhpRedisDriver {
 
 /// The attempt number of a Laravel payload, as PHP's `RedisJob::attempts()`:
 /// the stored count plus this run.
-fn attempt_count(payload: &str) -> u32 {
+pub(crate) fn attempt_count(payload: &str) -> u32 {
     let attempts = serde_json::from_str::<Value>(payload)
         .ok()
         .and_then(|payload| payload.get("attempts").and_then(Value::as_u64))
@@ -365,6 +365,8 @@ pub fn register(registrar: &mut laravel::container::Registrar) {
 
         async move { Ok(PhpRedisDriver::new(&connection, block_for, prefix).connection_name(&name)) }
     });
+
+    super::rabbitmq_driver::register(registrar);
 }
 
 /// Convert a laravel-rust payload to the PHP envelope when its job is one PHP
@@ -416,7 +418,7 @@ pub fn to_php_payload(payload: &str) -> Option<String> {
 
 /// Split a payload from Redis into (the payload the worker decodes, the PHP
 /// envelope for `failed_jobs`). A laravel-rust payload passes through as-is.
-fn split_payload(payload: String) -> (String, String) {
+pub(crate) fn split_payload(payload: String) -> (String, String) {
     match to_rust_payload(&payload) {
         Some((rust, php)) => (rust, php),
         None => (payload.clone(), payload),
