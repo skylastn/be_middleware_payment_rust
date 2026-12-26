@@ -495,21 +495,61 @@ async fn send_transaction(
         )
     };
 
-    let response = laravel::http::client::post(format!("{base_url}{path}"))
+    let url = format!("{base_url}{path}");
+    let partner_id = required(repository, "bank_client_id")?;
+    crate::support::LogHelper::send_log(
+        "Request Bank AGI",
+        &serde_json::json!({
+            "url": url,
+            "path": path,
+            "header": {
+                "Content-Type": "application/json",
+                "Authorization": format!("Bearer {token}"),
+                "X-TIMESTAMP": timestamp,
+                "X-PARTNER-ID": partner_id,
+                "X-EXTERNAL-ID": external_id,
+                "CHANNEL-ID": channel_id,
+                "X-SIGNATURE": signature,
+            },
+            "body": body,
+        }),
+        None,
+        "request_bank_agi",
+        "SYSTEM",
+    )
+    .await;
+
+    let response = laravel::http::client::post(&url)
         .header("Content-Type", "application/json")
         .header("Authorization", format!("Bearer {token}"))
-        .header("X-TIMESTAMP", timestamp)
-        .header("X-PARTNER-ID", required(repository, "bank_client_id")?)
-        .header("X-EXTERNAL-ID", external_id)
-        .header("CHANNEL-ID", channel_id)
-        .header("X-SIGNATURE", signature)
+        .header("X-TIMESTAMP", &timestamp)
+        .header("X-PARTNER-ID", &partner_id)
+        .header("X-EXTERNAL-ID", &external_id)
+        .header("CHANNEL-ID", &channel_id)
+        .header("X-SIGNATURE", &signature)
         .json(body)
         .send()
         .await
         .map_err(|error| GatewayError::new(format!("AGI request failed: {error}")))?;
 
-    let decoded: serde_json::Value = serde_json::from_str(&response.text())
+    let raw_response = response.text().to_string();
+    let response_bytes = raw_response.len();
+    let decoded: serde_json::Value = serde_json::from_str(&raw_response)
         .map_err(|_| GatewayError::new("AGI returned an invalid response"))?;
+
+    crate::support::LogHelper::send_log(
+        "Response Bank AGI",
+        &serde_json::json!({
+            "url": url,
+            "path": path,
+            "body": decoded,
+            "response_bytes": response_bytes,
+        }),
+        None,
+        "response_bank_agi",
+        "SYSTEM",
+    )
+    .await;
 
     let code = decoded
         .get("responseCode")
@@ -669,6 +709,20 @@ pub async fn probe_bank(
     });
 
     let url = format!("{base_url}{GENERATE_PATH}");
+    crate::support::LogHelper::send_log(
+        "UAT Probe Bank AGI",
+        &serde_json::json!({
+            "case": case_name,
+            "url": url,
+            "header": headers,
+            "body": body,
+        }),
+        None,
+        "uat_probe_bank_agi",
+        "SYSTEM",
+    )
+    .await;
+
     let response = laravel::http::client::post(&url)
         .header("Content-Type", "application/json")
         .header("Authorization", format!("Bearer {token}"))
@@ -684,6 +738,18 @@ pub async fn probe_bank(
 
     let raw_response = response.text().to_string();
     let decoded: Option<serde_json::Value> = serde_json::from_str(&raw_response).ok();
+
+    crate::support::LogHelper::send_log(
+        "UAT Probe Bank AGI Response",
+        &serde_json::json!({
+            "case": case_name,
+            "body": decoded.clone().unwrap_or_else(|| serde_json::json!("[non-JSON response omitted]")),
+        }),
+        None,
+        "uat_probe_bank_agi_response",
+        "SYSTEM",
+    )
+    .await;
 
     Ok(serde_json::json!({
         "case": case_name,

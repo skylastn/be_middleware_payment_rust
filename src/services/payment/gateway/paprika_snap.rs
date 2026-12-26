@@ -111,24 +111,59 @@ pub async fn b2b_access_token(repository: &PaymentRepository) -> Result<String, 
     )
     .map_err(|error| GatewayError::new(error.to_string()))?;
 
-    let response = laravel::http::client::post(format!("{base_url}/api/snap/v1.0/access-token/b2b"))
+    let token_url = format!("{base_url}/api/snap/v1.0/access-token/b2b");
+    let response = laravel::http::client::post(&token_url)
         .header("Content-Type", "application/json")
-        .header("X-CLIENT-KEY", client_key)
-        .header("X-TIMESTAMP", timestamp)
-        .header("X-SIGNATURE", signature)
+        .header("X-CLIENT-KEY", &client_key)
+        .header("X-TIMESTAMP", &timestamp)
+        .header("X-SIGNATURE", &signature)
         .json(serde_json::json!({"grantType": "client_credentials"}))
         .send()
         .await
         .map_err(|error| GatewayError::new(format!("Paprika token request failed: {error}")))?;
 
-    let decoded: serde_json::Value = serde_json::from_str(&response.text())
+    let raw_response = response.text().to_string();
+    let decoded: serde_json::Value = serde_json::from_str(&raw_response)
         .map_err(|_| GatewayError::new("Paprika token response is invalid"))?;
 
-    decoded
+    let Some(access_token) = decoded
         .get("accessToken")
         .and_then(serde_json::Value::as_str)
         .map(str::to_owned)
-        .ok_or_else(|| GatewayError::new("access token is fail to generate"))
+    else {
+        crate::support::LogHelper::send_log(
+            "Paprika B2B Token Failed",
+            &serde_json::json!({
+                "url": token_url,
+                "headers": {
+                    "Content-Type": "application/json",
+                    "X-CLIENT-KEY": client_key,
+                    "X-TIMESTAMP": timestamp,
+                    "X-SIGNATURE": signature,
+                },
+                "response": decoded,
+            }),
+            None,
+            "paprika_b2b_token_failed",
+            "SYSTEM",
+        )
+        .await;
+        return Err(GatewayError::new("access token is fail to generate"));
+    };
+
+    crate::support::LogHelper::send_log(
+        "Paprika B2B Access Token Issued",
+        &serde_json::json!({
+            "clientKey": client_key,
+            "response": decoded,
+        }),
+        None,
+        "paprika_b2b_token_issued",
+        "SYSTEM",
+    )
+    .await;
+
+    Ok(access_token)
 }
 
 /// Hex HMAC-SHA256.

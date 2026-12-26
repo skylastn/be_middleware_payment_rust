@@ -1,4 +1,7 @@
-use app::http::handlers::log_viewer::{format_size, is_safe_log_identifier, parse_log_entries};
+use app::http::handlers::log_viewer::{
+    format_log_datetime, format_size, is_safe_log_identifier, parse_log_entries,
+};
+use app::support::FormatHelper;
 
 #[test]
 fn validates_log_identifiers_against_traversal() {
@@ -72,4 +75,16 @@ fn parses_laravel_rust_with_context_error_lines() {
     assert!(entries[0].message.contains("error_create_order"));
     assert_eq!(entries[1].level, "ERROR");
     assert!(entries[1].message.contains("Admin API request failed"));
+}
+
+#[test]
+fn converts_utc_log_timestamps_to_target_timezone() {
+    let jakarta = FormatHelper::parse_timezone("Asia/Jakarta");
+    let (dt, time) = format_log_datetime("2026-12-26T17:00:46.650000Z", &jakarta);
+    assert_eq!(dt, "2026-12-27T00:00:46+07:00");
+    assert_eq!(time, "00:00:46");
+
+    let (monolog_dt, monolog_time) = format_log_datetime("2026-12-26 23:55:36", &jakarta);
+    assert_eq!(monolog_dt, "2026-12-26 23:55:36");
+    assert_eq!(monolog_time, "23:55:36");
 }

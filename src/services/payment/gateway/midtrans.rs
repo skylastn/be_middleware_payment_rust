@@ -68,7 +68,25 @@ pub async fn create_order(
     })
     .await?;
 
+    crate::support::LogHelper::send_log(
+        "Request Order Midtrans",
+        &params,
+        Some(project.id),
+        "request_order_midtrans",
+        "SYSTEM",
+    )
+    .await;
+
     let response = create_transaction(&repository, &params).await?;
+
+    crate::support::LogHelper::send_log(
+        "Response Order Midtrans",
+        &response,
+        Some(project.id),
+        "response_order_midtrans",
+        "SYSTEM",
+    )
+    .await;
 
     let redirect_url = response
         .get("redirect_url")

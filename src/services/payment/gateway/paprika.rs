@@ -121,8 +121,52 @@ async fn create_qris(
 
     let order = set_request(order, &body).await?;
 
+    crate::support::LogHelper::send_log(
+        "Request Order Paprika",
+        &serde_json::json!({
+            "url": url,
+            "header": {
+                "Authorization": format!("Bearer {}", headers.access_token),
+                "Content-Type": "application/json",
+                "X-PARTNER-ID": headers.client_key,
+                "X-TIMESTAMP": headers.timestamp,
+                "X-SIGNATURE": headers.signature,
+                "CHANNEL-ID": "95221",
+            },
+            "body": body,
+        }),
+        Some(project.id),
+        "request_order_paprika",
+        "SYSTEM",
+    )
+    .await;
+
     let response = send(&url, &headers, &body).await?;
-    assert_paprika_success(&response)?;
+
+    crate::support::LogHelper::send_log(
+        "Response Order Paprika",
+        &response,
+        Some(project.id),
+        "response_order_paprika",
+        "SYSTEM",
+    )
+    .await;
+
+    if let Err(error) = assert_paprika_success(&response) {
+        crate::support::LogHelper::send_log(
+            "Paprika Order Rejected",
+            &serde_json::json!({
+                "responseCode": response.get("responseCode"),
+                "responseMessage": response.get("responseMessage"),
+                "response": response,
+            }),
+            Some(project.id),
+            "paprika_order_rejected",
+            "SYSTEM",
+        )
+        .await;
+        return Err(error);
+    }
 
     let qr_content = response.get("qrContent").and_then(serde_json::Value::as_str).map(str::to_owned);
     let qr_url = response.get("qrUrl").and_then(serde_json::Value::as_str).map(str::to_owned);
@@ -192,8 +236,52 @@ async fn create_va(
 
     let order = set_request(order, &body).await?;
 
+    crate::support::LogHelper::send_log(
+        "Request Order Paprika VA",
+        &serde_json::json!({
+            "url": url,
+            "header": {
+                "Authorization": format!("Bearer {}", headers.access_token),
+                "Content-Type": "application/json",
+                "X-PARTNER-ID": headers.client_key,
+                "X-TIMESTAMP": headers.timestamp,
+                "X-SIGNATURE": headers.signature,
+                "CHANNEL-ID": "95221",
+            },
+            "body": body,
+        }),
+        Some(project.id),
+        "request_order_paprika_va",
+        "SYSTEM",
+    )
+    .await;
+
     let response = send(&url, &headers, &body).await?;
-    assert_paprika_success(&response)?;
+
+    crate::support::LogHelper::send_log(
+        "Response Order Paprika VA",
+        &response,
+        Some(project.id),
+        "response_order_paprika_va",
+        "SYSTEM",
+    )
+    .await;
+
+    if let Err(error) = assert_paprika_success(&response) {
+        crate::support::LogHelper::send_log(
+            "Paprika Order Rejected",
+            &serde_json::json!({
+                "responseCode": response.get("responseCode"),
+                "responseMessage": response.get("responseMessage"),
+                "response": response,
+            }),
+            Some(project.id),
+            "paprika_order_rejected",
+            "SYSTEM",
+        )
+        .await;
+        return Err(error);
+    }
 
     let va_number = response
         .pointer("/virtualAccountData/virtualAccountNo")

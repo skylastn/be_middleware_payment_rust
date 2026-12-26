@@ -21,6 +21,7 @@ use serde::Serialize;
 
 use crate::models::User;
 use crate::services::system::token_service::TokenService;
+use crate::support::FormatHelper;
 
 const MAX_READ_BYTES: u64 = 8 * 1024 * 1024;
 const ALL_LEVELS: [&str; 8] = [
@@ -107,11 +108,12 @@ struct LogPagination {
 
 /// `GET /log-viewer/api/files`
 pub async fn files(request: Request) -> Response {
-    if let Err(response) = require_admin(&request).await {
-        return response;
-    }
+    let (_user, sync_cookie) = match require_admin(&request).await {
+        Ok(auth) => auth,
+        Err(response) => return response,
+    };
 
-    match list_log_files().await {
+    let response = match list_log_files().await {
         Ok(list) => Json(list).into_response(),
         Err(error) => {
             tracing::error!(%error, "Failed to list log files");
@@ -121,15 +123,18 @@ pub async fn files(request: Request) -> Response {
             )
                 .into_response()
         }
-    }
+    };
+
+    with_optional_cookie(response, sync_cookie)
 }
 
 /// `GET /log-viewer/api/logs`
 pub async fn logs(request: Request) -> Response {
     let started = Instant::now();
-    if let Err(response) = require_admin(&request).await {
-        return response;
-    }
+    let (_user, sync_cookie) = match require_admin(&request).await {
+        Ok(auth) => auth,
+        Err(response) => return response,
+    };
 
     let params = parse_log_query(&request);
     let available = match list_log_files().await {
@@ -167,25 +172,28 @@ pub async fn logs(request: Request) -> Response {
         None => match available.into_iter().next() {
             Some(file) => file,
             None => {
-                return Json(serde_json::json!({
-                    "levelCounts": [],
-                    "logs": [],
-                    "pagination": {
-                        "current_page": 1,
-                        "last_page": 1,
-                        "per_page": params.per_page,
-                        "total": 0,
-                        "from": 0,
-                        "to": 0,
-                    },
-                    "percentScanned": 100,
-                    "performance": {
-                        "memoryUsage": "-",
-                        "requestTime": format!("{} ms", started.elapsed().as_millis()),
-                        "version": env!("CARGO_PKG_VERSION"),
-                    },
-                }))
-                .into_response();
+                return with_optional_cookie(
+                    Json(serde_json::json!({
+                        "levelCounts": [],
+                        "logs": [],
+                        "pagination": {
+                            "current_page": 1,
+                            "last_page": 1,
+                            "per_page": params.per_page,
+                            "total": 0,
+                            "from": 0,
+                            "to": 0,
+                        },
+                        "percentScanned": 100,
+                        "performance": {
+                            "memoryUsage": "-",
+                            "requestTime": format!("{} ms", started.elapsed().as_millis()),
+                            "version": env!("CARGO_PKG_VERSION"),
+                        },
+                    }))
+                    .into_response(),
+                    sync_cookie,
+                );
             }
         },
     };
@@ -285,19 +293,22 @@ pub async fn logs(request: Request) -> Response {
         prev_page_url: (current_page > 1).then(|| page_url(current_page - 1)),
     };
 
-    Json(serde_json::json!({
-        "file": selected_file,
-        "levelCounts": level_counts,
-        "logs": page_logs,
-        "pagination": pagination,
-        "percentScanned": percent_scanned,
-        "performance": {
-            "memoryUsage": "-",
-            "requestTime": format!("{} ms", started.elapsed().as_millis()),
-            "version": env!("CARGO_PKG_VERSION"),
-        },
-    }))
-    .into_response()
+    with_optional_cookie(
+        Json(serde_json::json!({
+            "file": selected_file,
+            "levelCounts": level_counts,
+            "logs": page_logs,
+            "pagination": pagination,
+            "percentScanned": percent_scanned,
+            "performance": {
+                "memoryUsage": "-",
+                "requestTime": format!("{} ms", started.elapsed().as_millis()),
+                "version": env!("CARGO_PKG_VERSION"),
+            },
+        }))
+        .into_response(),
+        sync_cookie,
+    )
 }
 
 /// `POST /log-viewer/api/files/{identifier}/clear-cache`
@@ -350,11 +361,10 @@ pub async fn download_file(Params(identifier): Params<String>, request: Request)
     File::download(path).name(identifier).into_response()
 }
 
-async fn require_admin(request: &Request) -> Result<User, Response> {
-    let token = request
-        .bearer_token()
-        .map(str::to_owned)
-        .or_else(|| request.cookie("log_viewer_token"));
+async fn require_admin(request: &Request) -> Result<(User, Option<laravel::cookie::Cookie>), Response> {
+    let bearer = request.bearer_token().map(str::to_owned);
+    let cookie_token = request.cookie("log_viewer_token");
+    let token = bearer.clone().or_else(|| cookie_token.clone());
 
     let Some(plain) = token.filter(|value| !value.is_empty()) else {
         return Err((
@@ -398,7 +408,33 @@ async fn require_admin(request: &Request) -> Result<User, Response> {
             .into_response());
     }
 
-    Ok(user)
+    // Keep the unencrypted `log_viewer_token` cookie in sync when an admin
+    // authenticates via Bearer token (e.g. after PHP -> Rust cutover), so
+    // `window.open(.../download)` works without sending an Authorization header.
+    let sync_cookie = if bearer.as_deref() == Some(plain.as_str())
+        && cookie_token.as_deref() != Some(plain.as_str())
+    {
+        let mut cookie = laravel::cookie::Cookie::new("log_viewer_token", plain)
+            .path("/")
+            .http_only(true)
+            .same_site(laravel::cookie::SameSite::Lax)
+            .secure(request.is_secure());
+        if let Some(expires_at) = access_token.expires_at {
+            cookie = cookie.expires(expires_at);
+        }
+        Some(cookie)
+    } else {
+        None
+    };
+
+    Ok((user, sync_cookie))
+}
+
+fn with_optional_cookie(response: Response, cookie: Option<laravel::cookie::Cookie>) -> Response {
+    match cookie {
+        Some(cookie) => response.with_cookie(cookie),
+        None => response,
+    }
 }
 
 fn logs_dir() -> PathBuf {
@@ -646,9 +682,9 @@ pub fn parse_log_entries(
             .or_else(|| parse_monolog_line(trimmed))
             .or_else(|| parse_tracing_text_line(trimmed));
 
-        if let Some((datetime, level, env, message, context)) = parsed {
+        if let Some((raw_datetime, level, env, message, context)) = parsed {
             let index = entries.len();
-            let time = extract_time(&datetime);
+            let (datetime, time) = format_log_datetime(&raw_datetime, &FormatHelper::app_timezone());
             entries.push(LogEntry {
                 index,
                 file_identifier: file_identifier.to_owned(),
@@ -798,6 +834,22 @@ fn level_class(level: &str) -> &'static str {
         "NOTICE" | "INFO" => "info",
         _ => "default",
     }
+}
+
+/// Convert RFC 3339 timestamps (such as `laravel-rust`'s UTC `...Z` lines)
+/// into `tz` (`YYYY-MM-DDTHH:MM:SS+HH:MM`), leaving already-local or non-RFC
+/// strings untouched.
+#[must_use]
+pub fn format_log_datetime(raw: &str, tz: &jiff::tz::TimeZone) -> (String, String) {
+    if let Ok(ts) = raw.trim().parse::<jiff::Timestamp>() {
+        let formatted = FormatHelper::format_timestamp_in_tz(ts, tz);
+        let time = extract_time(&formatted);
+        return (formatted, time);
+    }
+
+    let owned = raw.to_owned();
+    let time = extract_time(&owned);
+    (owned, time)
 }
 
 fn extract_time(datetime: &str) -> String {

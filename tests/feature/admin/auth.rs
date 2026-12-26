@@ -53,6 +53,14 @@ async fn admin_logs_in_with_an_email_otp(app: Application) -> laravel::Result<()
         .await;
 
     verified.assert_ok();
+    assert!(
+        verified
+            .headers()
+            .get_all("set-cookie")
+            .iter()
+            .any(|value| value.to_str().unwrap_or_default().starts_with("log_viewer_token=")),
+        "verify-otp must set log_viewer_token cookie"
+    );
     let login: serde_json::Value = verified.json();
     let token = login["token"].as_str().expect("login returns a token").to_owned();
     assert!(token.contains('|'), "Sanctum token is `{{id}}|{{plain}}`");

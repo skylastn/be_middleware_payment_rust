@@ -41,11 +41,20 @@ fn snap_error(code: &str, message: &str, status: u16) -> Response {
 
 /// `POST /api/paprika/callback`
 pub async fn callback_paprika(request: Request) -> laravel::Result<Response> {
+    let ip = request.ip().to_string();
     let raw_body = request
         .content()
         .map(|bytes| String::from_utf8_lossy(bytes).into_owned())
         .unwrap_or_default();
     let payload: serde_json::Value = request.json().unwrap_or(serde_json::Value::Null);
+    crate::support::LogHelper::send_log(
+        "callback_paprika",
+        &json!({ "body": payload }),
+        None,
+        "callback_paprika",
+        &ip,
+    )
+    .await;
 
     // A bearer token, when sent, must be a live SNAP access token.
     if let Some(bearer) = request.bearer_token()
@@ -203,7 +212,17 @@ pub async fn callback_paprika(request: Request) -> laravel::Result<Response> {
             let mut fresh = order.clone();
             laravel::model::update!(fresh { callback: Some(raw_callback.clone()) }).await?;
         }
-        tracing::info!(reference = %order.reference, "callback_paprika_idempotent");
+        crate::support::LogHelper::send_log(
+            "callback_paprika_idempotent",
+            &json!({
+                "reference": order.reference,
+                "status": order.status.map(|status| status.as_str()),
+            }),
+            None,
+            "callback_paprika_idempotent",
+            &ip,
+        )
+        .await;
 
         return Ok(snap_success());
     }
@@ -261,6 +280,14 @@ pub async fn callback_paprika(request: Request) -> laravel::Result<Response> {
         .await?;
 
     if let Some(project) = CallbackService::project_for_reference(&order.reference).await? {
+        crate::support::LogHelper::send_log(
+            "Callback Paprika",
+            &payload,
+            Some(project.id),
+            "callback_order_paprika",
+            &ip,
+        )
+        .await;
         let mut params = json!({
             "merchantOrderId": order.merchant_order_id(),
             "paymentCode": order.payment_method,

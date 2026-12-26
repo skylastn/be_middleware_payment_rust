@@ -150,6 +150,14 @@ pub async fn store(request: Request) -> Response {
     };
     let ip = request.ip().to_string();
     let payload: serde_json::Value = request.json().unwrap_or(serde_json::Value::Null);
+    LogHelper::send_log(
+        "Request Create Order",
+        &payload,
+        Some(project.id),
+        "request_create_order",
+        &ip,
+    )
+    .await;
 
     let reference = ["reference", "merchantOrderId", "order_id"]
         .iter()

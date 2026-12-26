@@ -73,7 +73,25 @@ pub async fn create_order(
     })
     .await?;
 
+    crate::support::LogHelper::send_log(
+        "Request Order Xendit",
+        &params,
+        Some(project.id),
+        "request_order_xendit",
+        "SYSTEM",
+    )
+    .await;
+
     let invoice = create_invoice(&secret_key, &params).await?;
+
+    crate::support::LogHelper::send_log(
+        "Response Order Xendit",
+        &invoice,
+        Some(project.id),
+        "response_order_xendit",
+        "SYSTEM",
+    )
+    .await;
 
     let invoice_url = invoice.get("invoice_url").and_then(serde_json::Value::as_str).map(str::to_owned);
     let global_value = invoice

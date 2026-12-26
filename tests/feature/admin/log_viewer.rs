@@ -68,6 +68,29 @@ async fn admin_can_list_filter_clear_cache_and_delete_log_files(_app: Applicatio
     let files: Value = files_res.json();
     assert!(files.as_array().unwrap().iter().any(|item| item["identifier"] == name));
 
+    // Bearer auth syncs `log_viewer_token` cookie when absent so `window.open(.../download)` works.
+    let bearer_files = _app
+        .get("/log-viewer/api/files")
+        .header("Authorization", format!("Bearer {token}"))
+        .await;
+    bearer_files.assert_ok();
+    assert!(
+        bearer_files
+            .headers()
+            .get_all("set-cookie")
+            .iter()
+            .any(|value| value.to_str().unwrap_or_default().starts_with("log_viewer_token=")),
+        "expected Set-Cookie: log_viewer_token when authenticating via Bearer without cookie"
+    );
+
+    // Download works using only the `log_viewer_token` cookie (percent-encoded pipe too).
+    let encoded_token = token.replace('|', "%7C");
+    let download_res = _app
+        .get(format!("/log-viewer/api/files/{name}/download"))
+        .header("Cookie", format!("log_viewer_token={encoded_token}"))
+        .await;
+    download_res.assert_ok();
+
     let logs_res = _app
         .get(format!(
             "/log-viewer/api/logs?file={name}&query=boom&exclude_levels[]=INFO"

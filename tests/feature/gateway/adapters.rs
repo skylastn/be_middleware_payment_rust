@@ -208,6 +208,10 @@ async fn duitku_v2_flow_with_a_payment_method(_app: Application) -> laravel::Res
         .expect("the order was stored");
     assert_eq!(stored.value.as_deref(), Some("8808123456"));
     assert_eq!(stored.payment_method.as_deref(), Some("BCAVA"));
+    let req_json: serde_json::Value = serde_json::from_str(stored.request.as_deref().unwrap()).unwrap();
+    assert_eq!(req_json["paymentAmount"], json!(15000));
+    assert_eq!(req_json["itemDetails"][0]["price"], json!(15000));
+    assert_eq!(req_json["itemDetails"][0]["name"], json!("Payment"));
 
     Ok(())
 }

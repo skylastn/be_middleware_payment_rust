@@ -76,8 +76,31 @@ fn token_key(token: &str) -> String {
 /// `bank_public_key` verifies it. A valid handshake stores a bearer token in
 /// Redis for [`TOKEN_TTL`] seconds.
 pub async fn access_token(request: Request) -> Response {
+    let ip = request.ip().to_string();
+    crate::support::LogHelper::send_log(
+        "Access Token AGI",
+        &json!({
+            "client_key": request.header("X-CLIENT-KEY"),
+            "timestamp": request.header("X-TIMESTAMP"),
+        }),
+        None,
+        "access_token_agi",
+        &ip,
+    )
+    .await;
+
     match issue_access_token(&request).await {
-        Ok(response) => Json(response).into_response(),
+        Ok(response) => {
+            crate::support::LogHelper::send_log(
+                "Response Access Token AGI",
+                &response,
+                None,
+                "response_access_token_agi",
+                &ip,
+            )
+            .await;
+            Json(response).into_response()
+        }
         Err(error) => error.to_response(),
     }
 }
@@ -159,8 +182,31 @@ pub async fn notify_va() -> Response {
 
 /// `POST /api/bank/agi/notify-qris`
 pub async fn notify_qris(request: Request) -> Response {
+    let ip = request.ip().to_string();
+    let body_preview: serde_json::Value = request.json().unwrap_or(serde_json::Value::Null);
+    crate::support::LogHelper::send_log(
+        "Callback AGI",
+        &json!({
+            "body": body_preview,
+        }),
+        None,
+        "callback_agi",
+        &ip,
+    )
+    .await;
+
     match process_qris_callback(&request).await {
-        Ok(response) => Json(response).into_response(),
+        Ok(response) => {
+            crate::support::LogHelper::send_log(
+                "Response Callback AGI",
+                &response,
+                None,
+                "response_callback_agi",
+                &ip,
+            )
+            .await;
+            Json(response).into_response()
+        }
         Err(error) => error.to_response(),
     }
 }

@@ -38,6 +38,20 @@ impl DuitkuConfig {
     }
 }
 
+/// Serialize whole-number IDR amounts as JSON integers for Duitku v2
+/// (`paymentAmount` and `itemDetails[0].price` reject floats like `10000.0`).
+pub fn duitku_amount_value(amount: f64) -> serde_json::Value {
+    if amount.is_finite()
+        && amount.fract() == 0.0
+        && amount >= i64::MIN as f64
+        && amount <= i64::MAX as f64
+    {
+        serde_json::json!(amount as i64)
+    } else {
+        serde_json::json!(amount)
+    }
+}
+
 /// Create an order and its Duitku invoice.
 pub async fn create_order(
     project: &Project,
@@ -76,8 +90,12 @@ pub async fn create_order(
         .unwrap_or_else(|| String::from("081512356123"));
     let product_details = request
         .product_details
-        .clone()
-        .unwrap_or_else(|| String::from("Payment"));
+        .as_deref()
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .unwrap_or("Payment")
+        .to_owned();
+    let item_name: String = product_details.chars().take(50).collect();
     let return_url = request.return_url.clone().unwrap_or_else(|| default_url.clone());
     let expiry_period = request.expiry_period.unwrap_or(60);
 
@@ -91,18 +109,21 @@ pub async fn create_order(
         "countryCode": "ID",
     });
 
+    let amount_value = duitku_amount_value(request.amount);
+    let amount_text = amount_value.to_string();
+
     use md5::Digest as _;
 
     let signature = hex::encode(
         md5::Md5::digest(
-            format!("{}{}{}{}", config.merchant_code, reference, request.amount, config.api_key).as_bytes(),
+            format!("{}{}{}{}", config.merchant_code, reference, amount_text, config.api_key).as_bytes(),
         ),
     );
 
     let mut params = serde_json::json!({
         "merchantCode": config.merchant_code,
         "signature": signature,
-        "paymentAmount": request.amount,
+        "paymentAmount": amount_value,
         "merchantOrderId": reference,
         "productDetails": product_details,
         "additionalParam": "",
@@ -111,8 +132,8 @@ pub async fn create_order(
         "email": email,
         "phoneNumber": phone,
         "itemDetails": [{
-            "name": product_details,
-            "price": request.amount,
+            "name": item_name,
+            "price": amount_value,
             "quantity": 1,
         }],
         "customerDetail": {
@@ -133,11 +154,29 @@ pub async fn create_order(
         params["paymentMethod"] = serde_json::json!(payment_method);
     }
 
+    crate::support::LogHelper::send_log(
+        "Request Order Duitku",
+        &params,
+        Some(project.id),
+        "request_order_duitku",
+        "SYSTEM",
+    )
+    .await;
+
     let response = if payment_method.is_some() {
         create_invoice(&config, &params).await?
     } else {
         create_pop_invoice(&config, &params).await?
     };
+
+    crate::support::LogHelper::send_log(
+        "Response Order Duitku",
+        &response,
+        Some(project.id),
+        "response_order_duitku",
+        "SYSTEM",
+    )
+    .await;
 
     let global_value = response
         .get("vaNumber")

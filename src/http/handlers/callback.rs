@@ -70,11 +70,20 @@ fn accepted() -> Response {
 
 /// `POST /api/callback/spnpay`
 pub async fn callback_spnpay(request: Request) -> laravel::Result<Response> {
+    let ip = request.ip().to_string();
     let raw_body = request
         .content()
         .map(|bytes| String::from_utf8_lossy(bytes).into_owned())
         .unwrap_or_default();
     let payload: serde_json::Value = request.json().unwrap_or(serde_json::Value::Null);
+    crate::support::LogHelper::send_log(
+        "Callback SPNPay",
+        &payload,
+        None,
+        "callback_order_spnpay",
+        &ip,
+    )
+    .await;
 
     match handle_spnpay(&request, &payload, &raw_body).await {
         Ok(_) => Ok(accepted()),
@@ -149,7 +158,17 @@ pub async fn handle_spnpay(
 
     // Idempotent: a final order is returned as it is.
     if order.status.is_some_and(|status| status.is_success() || status.is_failed()) {
-        tracing::info!(reference = %order.reference, "callback_spnpay_idempotent");
+        crate::support::LogHelper::send_log(
+            "callback_spnpay_idempotent",
+            &serde_json::json!({
+                "reference": order.reference,
+                "status": order.status.map(|status| status.as_str()),
+            }),
+            None,
+            "callback_spnpay_idempotent",
+            "SYSTEM",
+        )
+        .await;
 
         return Ok(order);
     }
@@ -201,6 +220,15 @@ pub async fn handle_spnpay(
         .map_err(|error| CallbackError::Internal(error.to_string()))?
         .ok_or(CallbackError::ProjectNotFound)?;
 
+    crate::support::LogHelper::send_log(
+        "Callback SPNPay",
+        payload,
+        Some(project.id),
+        "callback_order_spnpay",
+        "SYSTEM",
+    )
+    .await;
+
     let mut params = serde_json::json!({
         "merchantOrderId": order.merchant_order_id(),
         "paymentCode": payment_method,
@@ -214,6 +242,7 @@ pub async fn handle_spnpay(
 
 /// `POST /api/callback/duitku`
 pub async fn callback_duitku(request: Request) -> laravel::Result<Response> {
+    let ip = request.ip().to_string();
     let payload: serde_json::Value = request.json().unwrap_or(serde_json::Value::Null);
     // Duitku posts form-encoded bodies in some flows; merge those fields in.
     let raw = request
@@ -221,6 +250,7 @@ pub async fn callback_duitku(request: Request) -> laravel::Result<Response> {
         .map(|bytes| String::from_utf8_lossy(bytes).into_owned())
         .unwrap_or_default();
     let payload = merge_form(payload, &raw);
+    crate::support::LogHelper::send_log("callback", &payload, None, "callback_duitku", &ip).await;
 
     match handle_duitku(&payload).await {
         Ok(_) => Ok(ApiResponse::success(serde_json::json!(null), "Success", 200).into_response()),
@@ -311,7 +341,17 @@ pub async fn handle_duitku(payload: &serde_json::Value) -> Result<Order, Callbac
     }
 
     if order.status.is_some_and(|status| status.is_success() || status.is_failed()) {
-        tracing::info!(reference = %order.reference, "callback_duitku_idempotent");
+        crate::support::LogHelper::send_log(
+            "callback_duitku_idempotent",
+            &serde_json::json!({
+                "reference": order.reference,
+                "status": order.status.map(|status| status.as_str()),
+            }),
+            None,
+            "callback_duitku_idempotent",
+            "SYSTEM",
+        )
+        .await;
 
         return Ok(order);
     }
@@ -366,6 +406,15 @@ pub async fn handle_duitku(payload: &serde_json::Value) -> Result<Order, Callbac
         .await
         .map_err(|error| CallbackError::Internal(error.to_string()))?
         .ok_or(CallbackError::ProjectNotFound)?;
+
+    crate::support::LogHelper::send_log(
+        "Callback Duitku",
+        payload,
+        Some(project.id),
+        "callback_order_duitku",
+        "SYSTEM",
+    )
+    .await;
 
     let mut params = serde_json::json!({
         "merchantOrderId": order.merchant_order_id(),
@@ -624,11 +673,27 @@ pub async fn handle_stripe(request: &Request, raw_body: &str) -> Result<Option<O
                 .map_err(|error| CallbackError::Internal(error.to_string()))?
             && !project.callback.is_empty()
         {
+            crate::support::LogHelper::send_log(
+                "Callback Stripe",
+                &event,
+                Some(project.id),
+                "callback_order_stripe",
+                "SYSTEM",
+            )
+            .await;
             let params = serde_json::json!({
                 "merchantOrderId": order.merchant_order_id(),
                 "paymentCode": "card",
                 "resultCode": "00",
             });
+            crate::support::LogHelper::send_log(
+                "Stripe Success Callback",
+                &params,
+                Some(project.id),
+                "callback_order_stripe",
+                "SYSTEM",
+            )
+            .await;
             let _ = crate::jobs::SendMerchantCallback {
                 token: project.value.clone(),
                 params,
@@ -804,6 +869,14 @@ pub async fn handle_midtrans(payload: &serde_json::Value) -> Result<Order, Callb
         .await
         .map_err(|error| CallbackError::Internal(error.to_string()))?
     {
+        crate::support::LogHelper::send_log(
+            "Callback Midtrans",
+            payload,
+            Some(project.id),
+            "callback_order_midtrans",
+            "SYSTEM",
+        )
+        .await;
         let mut params = serde_json::json!({
             "merchantOrderId": order.merchant_order_id(),
             "paymentCode": payment_method.key,
@@ -914,7 +987,17 @@ pub async fn handle_xendit(payload: &serde_json::Value, header_token: &str) -> R
 
     // Idempotent: a final order cannot be overwritten by a late webhook.
     if order.status.is_some_and(|status| status.is_success() || status.is_failed()) {
-        tracing::info!(reference = %order.reference, "callback_xendit_idempotent");
+        crate::support::LogHelper::send_log(
+            "callback_xendit_idempotent",
+            &serde_json::json!({
+                "reference": order.reference,
+                "status": order.status.map(|status| status.as_str()),
+            }),
+            None,
+            "callback_xendit_idempotent",
+            "SYSTEM",
+        )
+        .await;
 
         return Ok(order);
     }
@@ -964,6 +1047,14 @@ pub async fn handle_xendit(payload: &serde_json::Value, header_token: &str) -> R
             .await
             .map_err(|error| CallbackError::Internal(error.to_string()))?
     {
+        crate::support::LogHelper::send_log(
+            "Callback Xendit",
+            payload,
+            Some(project.id),
+            "callback_order_xendit",
+            "SYSTEM",
+        )
+        .await;
         let mut params = serde_json::json!({
             "merchantOrderId": order.merchant_order_id(),
             "paymentCode": order.payment_method.clone().unwrap_or(payment_code),
