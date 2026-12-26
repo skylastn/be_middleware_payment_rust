@@ -1,0 +1,27 @@
+{
+    "private": true,
+    "type": "module",
+    "scripts": {
+        "dev": "vite",
+        "build": "vite build",
+        "lint": "tsc --noEmit",
+        "typecheck": "tsc --noEmit",
+        "test": "bun test tests/js"
+    },
+    "devDependencies": {
+        "@types/lodash": "^4.17.28",
+        "@types/react": "^19.3.3",
+        "@types/react-dom": "^19.3.0",
+        "axios": "^1.22.0",
+        "laravel-vite-plugin": "^3.2.1",
+        "lodash": "^4.18.1",
+        "postcss": "^8.5.34",
+        "typescript": "^7.0.2",
+        "vite": "^8.4.2"
+    },
+    "dependencies": {
+        "@vitejs/plugin-react": "^6.3.1",
+        "react": "^19.3.1",
+        "react-dom": "^19.3.1"
+    }
+}

@@ -1,5 +1,7 @@
 # Keep the image context small and the build reproducible.
 target/
+node_modules/
+public/build/
 .env
 .env.testing
 tests/

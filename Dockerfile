@@ -1,5 +1,21 @@
 # ============================================
-# Stage 1: build the Rust binary
+# Stage 1: build the Admin React (Vite + React)
+# ============================================
+FROM oven/bun:1-alpine AS frontend-builder
+RUN apk add --no-cache nodejs
+
+WORKDIR /app
+
+COPY package.json bun.lock* tsconfig*.json ./
+RUN bun install --frozen-lockfile
+
+COPY resources/js ./resources/js
+COPY resources/css ./resources/css
+COPY vite.config.js ./
+RUN mkdir -p public && bun run build
+
+# ============================================
+# Stage 2: build the Rust binary
 # ============================================
 FROM rust:1.99-bookworm AS builder
 
@@ -17,11 +33,10 @@ RUN mkdir src && printf 'fn main() {}\n' > src/main.rs && printf '' > src/lib.rs
     && rm -rf src
 
 COPY src ./src
-COPY public ./public
 RUN touch src/main.rs src/lib.rs && cargo build --release
 
 # ============================================
-# Stage 2: runtime
+# Stage 3: runtime
 # ============================================
 FROM debian:bookworm-slim
 
@@ -36,7 +51,7 @@ RUN apt-get update \
 
 COPY --from=builder /app/target/release/middleware-payment /usr/local/bin/middleware-payment
 # The backoffice shell serves Vite's built assets from here.
-COPY --from=builder /app/public ./public
+COPY --from=frontend-builder /app/public/build ./public/build
 COPY deploy/supervisor-docker.conf /etc/supervisor/supervisord.conf
 RUN chmod 0644 /etc/supervisor/supervisord.conf
 
