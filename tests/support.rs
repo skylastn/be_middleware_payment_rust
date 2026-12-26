@@ -173,12 +173,15 @@ async fn the_envelopes_match_the_php_helper(_app: laravel::testing::prelude::App
     );
 }
 
+static ORDER_ID_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 /// The order id matches the PHP `OrderIdGenerator`: `Ymd-00001`, from the
 /// same Redis counter key with a two-day expiry.
 #[laravel::test]
 async fn the_order_id_matches_the_php_generator(_app: laravel::testing::prelude::Application) -> laravel::Result<()> {
     use laravel::redis::Commands as _;
 
+    let _guard = ORDER_ID_TEST_LOCK.lock().await;
     let date = chrono::Utc::now().format("%Y%m%d").to_string();
     let key = app::services::RedisService::key(&format!("order:counter:{date}"));
     let mut connection = laravel::redis::connection("default")?;
@@ -204,6 +207,98 @@ async fn the_order_id_matches_the_php_generator(_app: laravel::testing::prelude:
     // The first increment sets the two-day expiry, as the PHP helper does.
     let ttl = connection.ttl(key.as_str()).await;
     assert!(ttl.is_ok(), "the counter key expires");
+
+    Ok(())
+}
+
+/// Cold start catches up past numeric IDs for today (ignoring legacy suffixed
+/// IDs like `-D2`), and concurrent cold callers all receive unique consecutive IDs.
+#[laravel::test]
+async fn order_id_generator_catches_up_and_handles_concurrent_cold_start(
+    _app: laravel::testing::prelude::Application,
+) -> laravel::Result<()> {
+    use app::enums::{OrderStatus, PaymentModeType};
+    use app::models::Order;
+    use laravel::model::create;
+    use laravel::redis::Commands as _;
+    use std::collections::HashSet;
+
+    let _guard = ORDER_ID_TEST_LOCK.lock().await;
+    let date = chrono::Utc::now().format("%Y%m%d").to_string();
+    let key = app::services::RedisService::key(&format!("order:counter:{date}"));
+    let lock_key = app::services::RedisService::key(&format!("order:counter:lock:{date}"));
+    let suffix = app::support::FormatHelper::random_string(8);
+    let numeric_id = format!("{date}-90001");
+    let suffixed_id = format!("{date}-99999-D2");
+    let numeric_ref = format!("OID-NUM-{suffix}");
+    let suffixed_ref = format!("OID-SUF-{suffix}");
+
+    for (id, reference) in [(&numeric_id, &numeric_ref), (&suffixed_id, &suffixed_ref)] {
+        create!(Order {
+            id: id.clone(),
+            payment_repository_id: None,
+            r#type: String::from("TST"),
+            reference: reference.clone(),
+            name: None,
+            payment_method: None,
+            amount: laravel::numeric::Decimal::from(1_000_i64),
+            expired_at: None,
+            value: None,
+            address: None,
+            phone: None,
+            status: Some(OrderStatus::Pending),
+            mode: PaymentModeType::Sandbox,
+            email: None,
+            request: None,
+            response: None,
+            callback: None,
+            url: None,
+            return_url: None,
+            notes: None,
+            gateway_reference: None,
+            gateway_bill_number: None,
+        })
+        .await?;
+    }
+
+    let mut connection = laravel::redis::connection("default")?;
+    let _deleted: usize = connection.del(key.as_str()).await?;
+    let _deleted_lock: usize = connection.del(lock_key.as_str()).await?;
+
+    let handles: Vec<_> = (0..10)
+        .map(|_| laravel::task::spawn(async { app::support::OrderIdGenerator::generate().await }))
+        .collect();
+
+    let mut generated = Vec::with_capacity(handles.len());
+    for handle in handles {
+        generated.push(handle.await.expect("task joins")?);
+    }
+
+    // Clean up seeded orders and Redis keys so subsequent tests start cleanly.
+    let _ = Order::query()
+        .filter(Order::reference.is_in(vec![numeric_ref, suffixed_ref]))
+        .delete()
+        .await;
+    let _deleted: usize = connection.del(key.as_str()).await?;
+    let _deleted_lock: usize = connection.del(lock_key.as_str()).await?;
+
+    let unique: HashSet<&String> = generated.iter().collect();
+    assert_eq!(unique.len(), 10, "all concurrent ids must be unique: {generated:?}");
+
+    let mut seqs: Vec<i64> = generated
+        .iter()
+        .map(|id| {
+            assert!(id.starts_with(&format!("{date}-")), "unexpected prefix: {id}");
+            id.rsplit('-').next().unwrap().parse::<i64>().expect("numeric suffix")
+        })
+        .collect();
+    seqs.sort();
+
+    assert!(seqs[0] >= 90002, "must catch up past {numeric_id}, got {:?}", seqs);
+    assert!(seqs[0] < 99999, "must ignore suffixed {suffixed_id}, got {:?}", seqs);
+    for pair in seqs.windows(2) {
+        assert_eq!(pair[1], pair[0] + 1, "ids must be consecutive: {seqs:?}");
+    }
 
     Ok(())
 }
