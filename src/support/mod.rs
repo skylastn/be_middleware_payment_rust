@@ -3,6 +3,7 @@
 pub mod api_response;
 pub mod format_helper;
 pub mod log_helper;
+pub mod media_storage;
 pub mod order_id_generator;
 pub mod order_status_resource;
 pub mod pagination_helper;

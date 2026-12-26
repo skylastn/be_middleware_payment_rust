@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::repositories::system::setting_repository::SettingRepository;
 use crate::services::RedisService;
+use crate::support::media_storage;
 
 pub const BRANDING_CACHE_KEY: &str = "branding:config";
 pub const BRANDING_CACHE_TTL_SECONDS: u64 = 300;
@@ -397,15 +398,10 @@ impl BrandingService {
 
             let ext = detect_asset_extension(slot, &bytes)?;
             let filename = format!("{}_{}.{}", slot.prefix(), uuid::Uuid::new_v4(), ext);
-            let dir = Self::branding_dir();
-            tokio::fs::create_dir_all(&dir)
-                .await
-                .map_err(|error| format!("Failed to create branding directory: {error}"))?;
-            tokio::fs::write(dir.join(&filename), &bytes)
-                .await
-                .map_err(|error| format!("Failed to save branding image: {error}"))?;
+            let relative = format!("branding/{filename}");
+            let (stored_url, _) = media_storage::put_public_bytes(&relative, bytes).await?;
 
-            return Ok(format!("{BRANDING_STORAGE_PREFIX}{filename}"));
+            return Ok(stored_url);
         }
 
         if raw.len() > 500 {
@@ -421,14 +417,7 @@ impl BrandingService {
     }
 
     async fn remove_local_asset(url: &str) {
-        let Some(filename) = url.strip_prefix(BRANDING_STORAGE_PREFIX) else {
-            return;
-        };
-        if !is_safe_branding_filename(filename) {
-            return;
-        }
-        let path = Self::branding_dir().join(filename);
-        let _ = tokio::fs::remove_file(path).await;
+        media_storage::delete_branding_asset(url, BRANDING_STORAGE_PREFIX, "branding/").await;
     }
 }
 

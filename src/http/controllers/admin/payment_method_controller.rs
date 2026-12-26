@@ -314,17 +314,14 @@ async fn process_payment_method_image(image: Option<&str>) -> Result<Option<Stri
             };
 
             let relative = format!("payment-methods/pm_{}.{ext}", uuid::Uuid::new_v4());
-            let disk_path = std::path::Path::new("storage/app/public").join(&relative);
-            if let Some(parent) = disk_path.parent() {
-                tokio::fs::create_dir_all(parent)
-                    .await
-                    .map_err(|error| format!("Failed to create image directory: {error}"))?;
-            }
-            tokio::fs::write(&disk_path, &bytes)
-                .await
-                .map_err(|error| format!("Failed to save payment method image: {error}"))?;
+            let (public_url, relative_key) =
+                crate::support::media_storage::put_public_bytes(&relative, bytes).await?;
 
-            return Ok(Some(relative));
+            return Ok(Some(if crate::support::media_storage::is_s3_active() {
+                public_url
+            } else {
+                relative_key
+            }));
         }
 
         return Ok(Some(raw.to_owned()));
@@ -332,6 +329,10 @@ async fn process_payment_method_image(image: Option<&str>) -> Result<Option<Stri
 
     if let Some((_, relative)) = raw.rsplit_once("/storage/") {
         return Ok(Some(relative.to_owned()));
+    }
+
+    if raw.starts_with("http://") || raw.starts_with("https://") {
+        return Ok(Some(raw.to_owned()));
     }
 
     Ok(Some(raw.to_owned()))
