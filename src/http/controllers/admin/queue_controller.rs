@@ -27,7 +27,7 @@ pub async fn overview() -> Response {
 
             ApiResponse::success(body, "Success Get Queue Overview", 200).into_response()
         }
-        Err(error) => crate::support::ApiResponse::failed_simple(serde_json::json!(error.to_string()), "Failed to get queue overview", 500).into_response(),
+        Err(error) => queue_failed("Failed to get queue overview", &error),
     }
 }
 
@@ -43,7 +43,7 @@ pub async fn active_jobs(request: Request) -> Response {
             serde_json::json!(jobs),
         )
         .into_response(),
-        Err(error) => crate::support::ApiResponse::failed_simple(serde_json::json!(error.to_string()), "Failed to get active queue jobs", 500).into_response(),
+        Err(error) => queue_failed("Failed to get active queue jobs", &error),
     }
 }
 
@@ -59,7 +59,7 @@ pub async fn failed_jobs(request: Request) -> Response {
             serde_json::json!(jobs),
         )
         .into_response(),
-        Err(error) => crate::support::ApiResponse::failed_simple(serde_json::json!(error.to_string()), "Failed to get failed queue jobs", 500).into_response(),
+        Err(error) => queue_failed("Failed to get failed queue jobs", &error),
     }
 }
 
@@ -71,7 +71,7 @@ pub async fn retry_failed_job(Params(id): Params<String>) -> Response {
             200,
         )
         .into_response(),
-        Err(error) => crate::support::ApiResponse::failed_simple(serde_json::json!(error.to_string()), "Failed to retry job", 500).into_response(),
+        Err(error) => queue_failed("Failed to retry job", &error),
     }
 }
 
@@ -83,7 +83,7 @@ pub async fn retry_all_failed_jobs() -> Response {
             200,
         )
         .into_response(),
-        Err(error) => crate::support::ApiResponse::failed_simple(serde_json::json!(error.to_string()), "Failed to retry all jobs", 500).into_response(),
+        Err(error) => queue_failed("Failed to retry all jobs", &error),
     }
 }
 
@@ -95,7 +95,7 @@ pub async fn forget_failed_job(Params(id): Params<String>) -> Response {
             200,
         )
         .into_response(),
-        Err(error) => crate::support::ApiResponse::failed_simple(serde_json::json!(error.to_string()), "Failed to delete failed job", 500).into_response(),
+        Err(error) => queue_failed("Failed to delete failed job", &error),
     }
 }
 
@@ -107,7 +107,7 @@ pub async fn flush_failed_jobs() -> Response {
             200,
         )
         .into_response(),
-        Err(error) => crate::support::ApiResponse::failed_simple(serde_json::json!(error.to_string()), "Failed to flush jobs", 500).into_response(),
+        Err(error) => queue_failed("Failed to flush jobs", &error),
     }
 }
 
@@ -152,8 +152,14 @@ pub async fn test_dispatch(request: Request) -> Response {
             200,
         )
         .into_response(),
-        Err(error) => crate::support::ApiResponse::failed_simple(serde_json::json!(error.to_string()), "Failed to dispatch test job", 500).into_response(),
+        Err(error) => queue_failed("Failed to dispatch test job", &error),
     }
+}
+
+fn queue_failed(title: &str, error: &dyn std::fmt::Display) -> Response {
+    tracing::error!(error = %error, "{title}");
+    crate::support::ApiResponse::failed_simple(serde_json::json!(error.to_string()), title, 500)
+        .into_response()
 }
 
 ///

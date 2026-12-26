@@ -43,6 +43,13 @@ async fn admin_can_list_filter_clear_cache_and_delete_log_files(_app: Applicatio
 
     let name = format!("test-lv-{}.log", app::support::FormatHelper::random_string(8));
     let file_path = logs_dir.join(&name);
+    struct RemoveOnDrop(std::path::PathBuf);
+    impl Drop for RemoveOnDrop {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+    let _cleanup = RemoveOnDrop(file_path.clone());
     tokio::fs::write(
         &file_path,
         concat!(

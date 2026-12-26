@@ -32,8 +32,8 @@ impl ProjectResponse {
             key: include_credentials.then(|| project.key.clone()),
             secure: include_credentials.then(|| project.secure.clone()),
             value: include_credentials.then(|| project.value.clone()),
-            created_at: project.created_at.map(|timestamp| timestamp.to_string()),
-            updated_at: project.updated_at.map(|timestamp| timestamp.to_string()),
+            created_at: project.created_at.map(crate::support::FormatHelper::format_timestamp),
+            updated_at: project.updated_at.map(crate::support::FormatHelper::format_timestamp),
         }
     }
 }

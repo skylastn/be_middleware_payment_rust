@@ -44,6 +44,12 @@ impl AgiError {
     }
 
     fn to_response(&self) -> Response {
+        tracing::error!(
+            response_code = %self.response_code,
+            http_status = self.http_status,
+            message = %self.message,
+            "Bank AGI request failed"
+        );
         let status = StatusCode::from_u16(self.http_status).unwrap_or(StatusCode::BAD_REQUEST);
 
         (

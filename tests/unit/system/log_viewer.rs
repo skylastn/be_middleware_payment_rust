@@ -53,3 +53,23 @@ fn parses_json_monolog_tracing_and_multiline_entries() {
     assert!(entries[2].full_text.contains("detail line 1"));
     assert!(!entries[2].full_text.contains("\x1b["));
 }
+
+#[test]
+fn parses_laravel_rust_with_context_error_lines() {
+    let sample = concat!(
+        "2026-12-26T16:05:12.123456Z ERROR ",
+        "request{id=\"req-1\" method=\"POST\" path=\"/api/order/create\"}: ",
+        "app::support::log_helper: ip=\"127.0.0.1\" key=\"error_create_order\" ",
+        "error={\"ip\":\"127.0.0.1\",\"message\":\"Payment repository not found\"}\n",
+        "2026-12-26T16:05:13.000000Z ERROR ",
+        "app::http::controllers::admin::helpers: Admin API request failed code=400 message=\"boom\"\n",
+    );
+
+    let entries = parse_log_entries(sample, "laravel.2026-12-26.log", 500, "500 B");
+    assert_eq!(entries.len(), 2);
+    assert_eq!(entries[0].level, "ERROR");
+    assert_eq!(entries[0].level_class, "danger");
+    assert!(entries[0].message.contains("error_create_order"));
+    assert_eq!(entries[1].level, "ERROR");
+    assert!(entries[1].message.contains("Admin API request failed"));
+}

@@ -72,7 +72,7 @@ pub async fn repositories(Params(gateway): Params<String>, request: Request) -> 
             "key": repository.key,
             "mode": repository.mode.as_str(),
             "gateway_name": gateway.map(|gateway| gateway.name),
-            "updated_at": repository.updated_at.map(|timestamp| timestamp.to_string()),
+            "updated_at": repository.updated_at.map(crate::support::FormatHelper::format_timestamp),
         }));
     }
 
@@ -199,7 +199,7 @@ pub async fn query_status(request: Request) -> Response {
                 "bill_number": order.gateway_bill_number,
                 "amount": order.amount.to_f64().unwrap_or(0.0),
                 "local_status": order.status.map(|status| status.as_str()),
-                "expired_at": order.expired_at.map(|timestamp| timestamp.to_string()),
+                "expired_at": order.expired_at.map(crate::support::FormatHelper::format_timestamp),
                 "bank_status": bank_status,
             }),
             "Success",
@@ -376,7 +376,7 @@ pub async fn list_orders(request: Request) -> Response {
                         "amount": order.amount.to_f64().unwrap_or(0.0),
                         "status": order.status.map(|status| status.as_str()),
                         "mode": order.mode.as_str(),
-                        "created_at": order.created_at.map(|timestamp| timestamp.to_string()),
+                        "created_at": order.created_at.map(crate::support::FormatHelper::format_timestamp),
                     }))
                     .collect::<Vec<_>>()
             ),
@@ -523,10 +523,14 @@ fn query(request: &Request, name: &str) -> Option<String> {
 }
 
 fn failed(message: &str) -> Response {
+    tracing::error!(code = 400, message, "UAT API request failed");
     ApiResponse::failed_simple(json!(message), message, 400).into_response()
 }
 
 fn failed_with_code(message: &str, code: u16) -> Response {
+    if code == 400 || code >= 500 {
+        tracing::error!(code, message, "UAT API request failed");
+    }
     ApiResponse::failed_simple(json!(message), message, code).into_response()
 }
 

@@ -11,17 +11,18 @@ use crate::enums::ProjectSlug;
 use crate::models::{Order, Project};
 use crate::services::payment::gateway;
 use crate::services::payment::payment_discovery_service::PaymentDiscoveryService;
-use crate::support::ApiResponse;
+use crate::support::{ApiResponse, LogHelper};
 
 /// `GET /api/client/order/detail`
 pub async fn order_detail(request: Request) -> Response {
     let Some(project) = request.extension::<Project>().cloned() else {
         return unauthorized();
     };
+    let ip = request.ip().to_string();
     let reference = query(&request, "reference").unwrap_or_default();
 
     let order = Order::query()
-        .filter(Order::reference.eq(reference))
+        .filter(Order::reference.eq(reference.clone()))
         .filter(Order::r#type.eq(project.r#type.clone()))
         .order_by(Order::created_at.desc())
         .first()
@@ -36,12 +37,18 @@ pub async fn order_detail(request: Request) -> Response {
         .into_response(),
         Ok(None) => ApiResponse::failed_simple(serde_json::json!("Unknown Order"), "Unknown Order", 400)
             .into_response(),
-        Err(error) => ApiResponse::failed_simple(
-            serde_json::json!(error.to_string()),
-            &error.to_string(),
-            400,
-        )
-        .into_response(),
+        Err(error) => {
+            let message = error.to_string();
+            LogHelper::send_error_log(
+                &message,
+                &serde_json::json!({ "reference": reference }),
+                Some(project.id),
+                "error_client_order_detail",
+                &ip,
+            )
+            .await;
+            ApiResponse::failed_simple(serde_json::json!(message), &message, 400).into_response()
+        }
     }
 }
 
@@ -50,10 +57,11 @@ pub async fn check_order_status(request: Request) -> Response {
     let Some(project) = request.extension::<Project>().cloned() else {
         return unauthorized();
     };
+    let ip = request.ip().to_string();
     let reference = query(&request, "reference").unwrap_or_default();
 
     let order = Order::query()
-        .filter(Order::reference.eq(reference))
+        .filter(Order::reference.eq(reference.clone()))
         .filter(Order::r#type.eq(project.r#type.clone()))
         .order_by(Order::created_at.desc())
         .first()
@@ -66,7 +74,16 @@ pub async fn check_order_status(request: Request) -> Response {
                 .into_response();
         }
         Err(error) => {
-            return ApiResponse::failed_simple(serde_json::json!(error.to_string()), &error.to_string(), 400)
+            let message = error.to_string();
+            LogHelper::send_error_log(
+                &message,
+                &serde_json::json!({ "reference": reference }),
+                Some(project.id),
+                "error_client_check_order_status",
+                &ip,
+            )
+            .await;
+            return ApiResponse::failed_simple(serde_json::json!(message), &message, 400)
                 .into_response();
         }
     };
@@ -79,6 +96,14 @@ pub async fn check_order_status(request: Request) -> Response {
             ApiResponse::success(normalized.to_json(&order, slug, &raw), "Success", 200).into_response()
         }
         Err(error) => {
+            LogHelper::send_error_log(
+                &error.message,
+                &serde_json::json!({ "reference": reference, "code": error.code }),
+                Some(project.id),
+                "error_client_check_order_status",
+                &ip,
+            )
+            .await;
             ApiResponse::failed_simple(serde_json::json!(error.message), &error.message, 400).into_response()
         }
     }
@@ -92,6 +117,7 @@ pub async fn create_payment(request: Request) -> Response {
     let Some(project) = request.extension::<Project>().cloned() else {
         return unauthorized();
     };
+    let ip = request.ip().to_string();
 
     let payload: serde_json::Value = request.json().unwrap_or(serde_json::Value::Null);
     let reference = payload
@@ -111,7 +137,7 @@ pub async fn create_payment(request: Request) -> Response {
         .into_response();
     }
 
-    let result = create_payment_inner(&project, &payload).await;
+    let result = create_payment_inner(&project, &payload, &ip).await;
 
     if let Some(lock_key) = &lock_key {
         let _ = crate::services::RedisService::unlock(lock_key).await;
@@ -123,7 +149,11 @@ pub async fn create_payment(request: Request) -> Response {
     }
 }
 
-async fn create_payment_inner(project: &Project, payload: &serde_json::Value) -> Result<Response, String> {
+async fn create_payment_inner(
+    project: &Project,
+    payload: &serde_json::Value,
+    ip: &str,
+) -> Result<Response, String> {
     let reference = payload
         .get("reference")
         .and_then(serde_json::Value::as_str)
@@ -153,13 +183,34 @@ async fn create_payment_inner(project: &Project, payload: &serde_json::Value) ->
                     200,
                 )
                 .into_response()),
-                Err(error) => Err(error.message),
+                Err(error) => {
+                    LogHelper::send_error_log(
+                        &error.message,
+                        &serde_json::json!({ "reference": reference, "code": error.code }),
+                        Some(project.id),
+                        "error_client_create_payment",
+                        ip,
+                    )
+                    .await;
+                    Err(error.message)
+                }
             }
         }
-        other => Err(format!(
-            "Unsupported payment gateway for client checkout: {}",
-            other.as_str()
-        )),
+        other => {
+            let message = format!(
+                "Unsupported payment gateway for client checkout: {}",
+                other.as_str()
+            );
+            LogHelper::send_error_log(
+                &message,
+                &serde_json::json!({ "reference": reference }),
+                Some(project.id),
+                "error_client_create_payment",
+                ip,
+            )
+            .await;
+            Err(message)
+        }
     }
 }
 
@@ -173,6 +224,7 @@ pub async fn get_payment_category() -> Response {
             ApiResponse::success(serde_json::json!(payload), "Success", 200).into_response()
         }
         Err(error) => {
+            tracing::error!(%error, "Failed to list payment categories");
             ApiResponse::failed_simple(serde_json::json!(error.to_string()), &error.to_string(), 400)
                 .into_response()
         }
@@ -210,6 +262,7 @@ pub async fn get_payment_method(request: Request) -> Response {
             ApiResponse::success(serde_json::json!(payload), "Success", 200).into_response()
         }
         Err(error) => {
+            tracing::error!(%error, "Failed to list payment methods");
             ApiResponse::failed_simple(serde_json::json!(error.to_string()), &error.to_string(), 400)
                 .into_response()
         }
@@ -233,6 +286,7 @@ pub async fn get_detail_payment_method(request: Request) -> Response {
             ApiResponse::success(serde_json::json!(payload), "Success", 200).into_response()
         }
         Err(error) => {
+            tracing::error!(%error, "Failed to get payment method detail");
             ApiResponse::failed_simple(serde_json::json!(error.to_string()), &error.to_string(), 400)
                 .into_response()
         }

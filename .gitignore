@@ -4,3 +4,4 @@
 .env.*
 /storage/framework/sessions/*
 !/storage/framework/sessions/.gitignore
+/storage/logs/*.log

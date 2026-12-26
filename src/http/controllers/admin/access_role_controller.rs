@@ -236,8 +236,8 @@ pub(crate) async fn user_payload(user: &User) -> UserAdminResponse {
         access_role_id: user.access_role_id,
         access_role,
         access: None,
-        created_at: user.created_at.map(|timestamp| timestamp.to_string()),
-        updated_at: user.updated_at.map(|timestamp| timestamp.to_string()),
+        created_at: user.created_at.map(crate::support::FormatHelper::format_timestamp),
+        updated_at: user.updated_at.map(crate::support::FormatHelper::format_timestamp),
     }
 }
 
@@ -274,8 +274,8 @@ async fn role_payload(role: &AccessRole) -> AccessRoleResponse {
         description: role.description.clone(),
         is_active: role.is_active,
         permissions: entries,
-        created_at: role.created_at.map(|timestamp| timestamp.to_string()),
-        updated_at: role.updated_at.map(|timestamp| timestamp.to_string()),
+        created_at: role.created_at.map(crate::support::FormatHelper::format_timestamp),
+        updated_at: role.updated_at.map(crate::support::FormatHelper::format_timestamp),
     }
 }
 

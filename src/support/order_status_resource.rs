@@ -235,7 +235,7 @@ fn normalize_stripe(order: &Order, raw: &Value) -> NormalizedStatus {
         raw.get("created")
             .and_then(Value::as_i64)
             .and_then(|created| jiff::Timestamp::from_second(created).ok())
-            .map(|timestamp| timestamp.to_string())
+            .map(crate::support::FormatHelper::format_timestamp)
     } else {
         None
     };
@@ -327,5 +327,5 @@ fn parse_date(value: Option<&Value>) -> Option<String> {
 
     text.parse::<jiff::Timestamp>()
         .ok()
-        .map(|timestamp| timestamp.to_string())
+        .map(crate::support::FormatHelper::format_timestamp)
 }

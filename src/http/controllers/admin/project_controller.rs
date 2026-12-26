@@ -212,8 +212,8 @@ pub async fn destroy(Params(id): Params<String>) -> Response {
         "key": project.key,
         "secure": project.secure,
         "value": project.value,
-        "created_at": project.created_at.map(|timestamp| timestamp.to_string()),
-        "updated_at": project.updated_at.map(|timestamp| timestamp.to_string()),
+        "created_at": project.created_at.map(crate::support::FormatHelper::format_timestamp),
+        "updated_at": project.updated_at.map(crate::support::FormatHelper::format_timestamp),
     });
 
     let connection = match laravel::db::default_connection() {

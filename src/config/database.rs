@@ -22,7 +22,6 @@ pub fn database(env: &Env) -> Database {
     let mut database = Database::default();
 
     if matches!(driver.as_str(), "pgsql" | "postgres") {
-        let tz = db_timezone(env, "UTC");
         let mut options = PostgresOptions::new()
             .host(host)
             .port(env.get::<u16>("DB_PORT").unwrap_or(5432))
@@ -32,16 +31,16 @@ pub fn database(env: &Env) -> Database {
             options = options.password(password);
         }
 
+        // `laravel-rust` encodes and decodes timestamps strictly in UTC, so the
+        // DB session must stay UTC; API responses are formatted in `APP_TIMEZONE`.
         database.default = "pgsql".into();
         database
             .add_connection(
                 "pgsql",
-                ConnectionConfig::postgres(options)
-                    .initialize(laravel::db::AssertSqlSafe(format!("SET TIME ZONE '{tz}'"))),
+                ConnectionConfig::postgres(options).initialize("SET TIME ZONE 'UTC'"),
             )
             .apply_env(env);
     } else {
-        let tz = db_timezone(env, "+00:00");
         let mut options = MySqlOptions::new()
             .host(host)
             .port(env.get::<u16>("DB_PORT").unwrap_or(3306))
@@ -51,27 +50,20 @@ pub fn database(env: &Env) -> Database {
             options = options.password(password);
         }
 
-        // Honor DB_TIMEZONE (defaulting to UTC/+00:00) so TIMESTAMP comparisons
-        // match the PHP app's session timezone.
+        // `laravel-rust`'s MySQL driver converts every `Timestamp` with
+        // `Offset::UTC` on both encode and decode. Overriding `time_zone` to a
+        // non-UTC offset shifts `TIMESTAMP` columns by that offset against PHP.
+        // Keep the session in UTC; `FormatHelper::format_timestamp` applies `APP_TIMEZONE`.
         database.default = "mysql".into();
         database
             .add_connection(
                 "mysql",
-                ConnectionConfig::mysql(options)
-                    .initialize(laravel::db::AssertSqlSafe(format!("SET time_zone = '{tz}'"))),
+                ConnectionConfig::mysql(options).initialize("SET time_zone = '+00:00'"),
             )
             .apply_env(env);
     }
 
     database
-}
-
-fn db_timezone(env: &Env, default: &str) -> String {
-    env.get::<String>("DB_TIMEZONE")
-        .as_deref()
-        .map(sanitize_timezone)
-        .filter(|tz| !tz.is_empty())
-        .unwrap_or_else(|| default.to_owned())
 }
 
 /// Allow only safe timezone tokens (e.g. `+07:00`, `-05:00`, `UTC`, `Asia/Jakarta`).

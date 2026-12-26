@@ -7,7 +7,7 @@ use crate::enums::{PaymentModeType, PayoutGateway};
 use crate::models::Project;
 use crate::models::request::payment::PayoutRequest;
 use crate::exceptions::PayoutError;
-use crate::support::{ApiResponse, UrlHelper};
+use crate::support::{ApiResponse, LogHelper, UrlHelper};
 
 /// `POST /api/payout/create`
 pub async fn create(request: Request) -> Response {
@@ -15,6 +15,7 @@ pub async fn create(request: Request) -> Response {
         return ApiResponse::unauthorized(serde_json::json!("Unauthorized"), "Unauthorized", 401)
             .into_response();
     };
+    let ip = request.ip().to_string();
 
     let payload: serde_json::Value = request.json().unwrap_or(serde_json::Value::Null);
 
@@ -90,7 +91,21 @@ pub async fn create(request: Request) -> Response {
 
     match crate::services::payment::payout_service::create(&project, &payout_request).await {
         Ok(result) => ApiResponse::success(result, "Payout created successfully", 200).into_response(),
-        Err(error) => failed(error),
+        Err(error) => {
+            LogHelper::send_error_log(
+                &error.message,
+                &serde_json::json!({
+                    "code": error.code,
+                    "gateway": payout_request.gateway.as_str(),
+                    "reference": payout_request.caller_reference,
+                }),
+                Some(project.id),
+                "error_create_payout",
+                &ip,
+            )
+            .await;
+            failed(error)
+        }
     }
 }
 

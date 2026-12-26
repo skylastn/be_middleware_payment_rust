@@ -85,8 +85,8 @@ fn setting_payload(setting: &Setting) -> serde_json::Value {
         "id": setting.id,
         "key": setting.key,
         "value": setting.value,
-        "created_at": setting.created_at.map(|timestamp| timestamp.to_string()),
-        "updated_at": setting.updated_at.map(|timestamp| timestamp.to_string()),
+        "created_at": setting.created_at.map(crate::support::FormatHelper::format_timestamp),
+        "updated_at": setting.updated_at.map(crate::support::FormatHelper::format_timestamp),
     })
 }
 

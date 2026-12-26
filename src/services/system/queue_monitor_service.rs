@@ -295,7 +295,7 @@ impl QueueMonitorService {
                     queue: row.queue,
                     name: display_name.rsplit('\\').next().unwrap_or(display_name).to_owned(),
                     full_name: display_name.to_owned(),
-                    failed_at: row.failed_at.map(|timestamp| timestamp.to_string()),
+                    failed_at: row.failed_at.map(crate::support::FormatHelper::format_timestamp),
                     exception_summary: limit(&row.exception, 200),
                     exception_full: row.exception,
                     payload,
@@ -418,10 +418,10 @@ pub fn parse_job_payload(raw: &str, status: &str, queue: &str, score: Option<i64
         .get("createdAt")
         .and_then(as_i64)
         .and_then(|seconds| jiff::Timestamp::from_second(seconds).ok())
-        .map(|timestamp| timestamp.to_string());
+        .map(crate::support::FormatHelper::format_timestamp);
     let scheduled_for = score
         .and_then(|seconds| jiff::Timestamp::from_second(seconds).ok())
-        .map(|timestamp| timestamp.to_string());
+        .map(crate::support::FormatHelper::format_timestamp);
 
     Some(QueuedJob {
         id: payload.get("id").or_else(|| payload.get("uuid")).cloned().unwrap_or_else(|| {

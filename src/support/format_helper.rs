@@ -82,6 +82,48 @@ impl FormatHelper {
             .collect()
     }
 
+    /// Resolve `APP_TIMEZONE` (e.g. `Asia/Jakarta`), falling back to UTC.
+    pub fn app_timezone() -> jiff::tz::TimeZone {
+        std::env::var("APP_TIMEZONE")
+            .ok()
+            .map(|value| Self::parse_timezone(&value))
+            .unwrap_or(jiff::tz::TimeZone::UTC)
+    }
+
+    /// Parse an IANA timezone name, falling back to UTC on blank or invalid input.
+    pub fn parse_timezone(raw: &str) -> jiff::tz::TimeZone {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return jiff::tz::TimeZone::UTC;
+        }
+        jiff::tz::TimeZone::get(trimmed).unwrap_or(jiff::tz::TimeZone::UTC)
+    }
+
+    /// Format a UTC `Timestamp` as RFC 3339 / ATOM in the given timezone
+    /// (e.g. `2026-12-26T23:23:07+07:00`), matching PHP's `ResponseResource::formatDate`.
+    pub fn format_timestamp_in_tz(
+        timestamp: jiff::Timestamp,
+        tz: &jiff::tz::TimeZone,
+    ) -> String {
+        timestamp
+            .to_zoned_datetime(tz.clone())
+            .strftime("%Y-%m-%dT%H:%M:%S%:z")
+            .to_string()
+    }
+
+    /// Format a UTC `Timestamp` in `APP_TIMEZONE` (e.g. `Asia/Jakarta`).
+    pub fn format_timestamp(timestamp: jiff::Timestamp) -> String {
+        Self::format_timestamp_in_tz(timestamp, &Self::app_timezone())
+    }
+
+    /// Current calendar date formatted as `YYYYMMDD` in `APP_TIMEZONE`.
+    pub fn today_compact() -> String {
+        jiff::Timestamp::now()
+            .to_zoned_datetime(Self::app_timezone())
+            .strftime("%Y%m%d")
+            .to_string()
+    }
+
     /// Sanitize an uploaded file's name the way `formatFileName` does.
     pub fn format_file_name(original: &str, now: chrono::DateTime<Utc>) -> String {
         let mut parts = original.split('.');

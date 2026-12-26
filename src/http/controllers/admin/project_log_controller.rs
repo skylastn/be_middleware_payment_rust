@@ -92,8 +92,8 @@ pub async fn logs(Params(id): Params<String>, request: Request) -> Response {
                 "key": row.key,
                 "value": parse_log_value(&row.value),
                 "ip": row.ip,
-                "created_at": row.created_at.map(|timestamp| timestamp.to_string()),
-                "updated_at": row.updated_at.map(|timestamp| timestamp.to_string()),
+                "created_at": row.created_at.map(crate::support::FormatHelper::format_timestamp),
+                "updated_at": row.updated_at.map(crate::support::FormatHelper::format_timestamp),
             })
         })
         .collect();
@@ -321,7 +321,9 @@ fn parse_log_date_bound(value: &str, is_end: bool) -> Option<laravel::time::Time
 
     for format in ["%Y-%m-%dT%H:%M:%S", "%Y-%m-%dT%H:%M", "%Y-%m-%dT%H:%M:%S%.f"] {
         if let Ok(date_time) = jiff::civil::DateTime::strptime(format, &candidate) {
-            let zoned = date_time.to_zoned_datetime(jiff::tz::TimeZone::UTC).ok()?;
+            let zoned = date_time
+                .to_zoned_datetime(crate::support::FormatHelper::app_timezone())
+                .ok()?;
             return Some(zoned.timestamp());
         }
     }

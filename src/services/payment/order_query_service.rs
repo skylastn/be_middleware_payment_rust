@@ -318,12 +318,13 @@ fn parse_date(value: &str) -> Option<String> {
 fn parse_datetime(value: &str) -> Option<laravel::time::Timestamp> {
     let value = value.trim();
 
-    // `YYYY-MM-DD HH:MM[:SS]`, in the application timezone (UTC by default).
+    // `YYYY-MM-DD HH:MM[:SS]`, in the application timezone (`APP_TIMEZONE`).
     let candidate = value.replace(' ', "T");
     for format in ["%Y-%m-%dT%H:%M:%S", "%Y-%m-%dT%H:%M", "%Y-%m-%dT%H:%M:%S%.f"] {
         if let Ok(date_time) = jiff::civil::DateTime::strptime(format, &candidate) {
-            // The application timezone is UTC (the PHP app runs with TZ=UTC).
-            let zoned = date_time.to_zoned_datetime(jiff::tz::TimeZone::UTC).ok()?;
+            let zoned = date_time
+                .to_zoned_datetime(crate::support::FormatHelper::app_timezone())
+                .ok()?;
 
             return Some(zoned.timestamp());
         }

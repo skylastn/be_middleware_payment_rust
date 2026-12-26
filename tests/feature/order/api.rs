@@ -10,12 +10,13 @@ use laravel::testing::prelude::*;
 use serde_json::json;
 
 struct Fixture {
+    project_id: i64,
     project_value: String,
 }
 
 async fn fixture(_app: &Application, project_type: &str) -> laravel::Result<Fixture> {
     let value = format!("token-{}", app::support::FormatHelper::random_string(20));
-    create!(Project {
+    let project = create!(Project {
         name: String::from("Order Test"),
         r#type: project_type.to_owned(),
         key: String::from("key"),
@@ -26,7 +27,10 @@ async fn fixture(_app: &Application, project_type: &str) -> laravel::Result<Fixt
     })
     .await?;
 
-    Ok(Fixture { project_value: value })
+    Ok(Fixture {
+        project_id: project.id,
+        project_value: value,
+    })
 }
 
 async fn order(project_type: &str, status: OrderStatus, amount: i64) -> laravel::Result<Order> {
@@ -199,6 +203,7 @@ async fn creating_an_order_calls_the_xendit_adapter(_app: Application) -> larave
 async fn creating_an_order_without_a_repository_secret_is_rejected(_app: Application) -> laravel::Result<()> {
     let project_type = format!("PT{}", app::support::FormatHelper::random_string(6).to_uppercase());
     let fixture = fixture(&_app, &project_type).await?;
+    let log_table = app::http::controllers::admin::project_log_controller::ensure_log_table(fixture.project_id).await?;
 
     let response = _app
         .post("/api/order/create")
@@ -209,6 +214,15 @@ async fn creating_an_order_without_a_repository_secret_is_rejected(_app: Applica
     response.assert_status(400);
     let body: serde_json::Value = response.json();
     assert_eq!(body["status"], json!(false));
+
+    let count = laravel::db::table(log_table.as_str())
+        .filter(laravel::db::col("key").eq("error_create_order"))
+        .count()
+        .await?;
+    let db = laravel::db::default_connection()?;
+    let drop_sql = format!("DROP TABLE IF EXISTS {log_table}");
+    let _ = db.query(laravel::db::AssertSqlSafe(drop_sql)).statement().await;
+    assert_eq!(count, 1);
 
     Ok(())
 }

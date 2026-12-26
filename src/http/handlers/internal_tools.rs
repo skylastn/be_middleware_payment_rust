@@ -86,7 +86,10 @@ pub async fn duitku_payment_sync(request: Request) -> Response {
 
     let decoded: serde_json::Value = match response {
         Ok(response) => serde_json::from_str(&response.text()).unwrap_or(serde_json::Value::Null),
-        Err(error) => return failed(&format!("Duitku request failed: {error}")),
+        Err(error) => {
+            tracing::error!(%error, "Duitku payment sync HTTP request failed");
+            return failed(&format!("Duitku request failed: {error}"));
+        }
     };
 
     let gateway_id = match PaymentGateway::query()
@@ -119,7 +122,10 @@ pub async fn duitku_payment_sync(request: Request) -> Response {
     // through rolls back the methods already created.
     let connection = match laravel::db::default_connection() {
         Ok(connection) => connection,
-        Err(error) => return failed(&error.to_string()),
+        Err(error) => {
+            tracing::error!(%error, "Failed to get DB connection for Duitku payment sync");
+            return failed(&error.to_string());
+        }
     };
     let created = connection
         .transaction(async |_connection| {
@@ -144,7 +150,10 @@ pub async fn duitku_payment_sync(request: Request) -> Response {
         .await;
     let created = match created {
         Ok(created) => created,
-        Err(error) => return failed(&error.to_string()),
+        Err(error) => {
+            tracing::error!(%error, "Failed to save synced Duitku payment methods");
+            return failed(&error.to_string());
+        }
     };
 
     // The cache is invalidated so the new methods appear at once.
@@ -211,7 +220,10 @@ pub async fn test_queue(request: Request) -> Response {
             200,
         )
         .into_response(),
-        Err(error) => failed_with_code(&error.to_string(), "Failed to dispatch test job", 500),
+        Err(error) => {
+            tracing::error!(%error, "Failed to dispatch test queue job");
+            failed_with_code(&error.to_string(), "Failed to dispatch test job", 500)
+        }
     }
 }
 

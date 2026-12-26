@@ -58,6 +58,7 @@ pub(crate) fn query(request: &Request, name: &str) -> Option<String> {
 }
 
 pub(crate) fn failed(message: &str) -> Response {
+    tracing::error!(code = 400, message, "Admin API request failed");
     ApiResponse::failed_simple(serde_json::json!(message), message, 400).into_response()
 }
 
@@ -77,5 +78,8 @@ pub(crate) fn not_found(message: &str) -> Response {
 
 /// A failure whose envelope carries `code`, still HTTP 400 as the PHP helper.
 pub(crate) fn failed_with_code(message: &str, code: u16) -> Response {
+    if code == 400 || code >= 500 {
+        tracing::error!(code, message, "Admin API request failed");
+    }
     ApiResponse::failed_simple(serde_json::json!(message), message, code).into_response()
 }

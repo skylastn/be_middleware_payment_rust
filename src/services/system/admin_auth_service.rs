@@ -169,5 +169,5 @@ fn generate_code() -> String {
 }
 
 fn format_timestamp(timestamp: laravel::time::Timestamp) -> String {
-    timestamp.to_string()
+    crate::support::FormatHelper::format_timestamp(timestamp)
 }

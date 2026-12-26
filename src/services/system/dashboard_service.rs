@@ -67,7 +67,7 @@ fn day_bound(value: &str, is_end: bool) -> Option<laravel::time::Timestamp> {
     };
 
     jiff::civil::DateTime::from_parts(date, time)
-        .to_zoned_datetime(jiff::tz::TimeZone::UTC)
+        .to_zoned_datetime(crate::support::FormatHelper::app_timezone())
         .ok()
         .map(|zoned| zoned.timestamp())
 }

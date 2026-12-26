@@ -11,12 +11,13 @@ pub async fn dashboard(request: Request) -> Response {
     match crate::services::DashboardService::monitoring_data(&filters).await {
         Ok(data) => laravel::http::Json(data).into_response(),
         Err(error) => {
-        crate::support::ApiResponse::failed_simple(
-            serde_json::json!(error.to_string()),
-            "Failed to load the dashboard",
-            500,
-        )
-        .into_response()
-    }
+            tracing::error!(%error, "Failed to load the dashboard");
+            crate::support::ApiResponse::failed_simple(
+                serde_json::json!(error.to_string()),
+                "Failed to load the dashboard",
+                500,
+            )
+            .into_response()
+        }
     }
 }

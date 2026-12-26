@@ -12,7 +12,6 @@
 
 use std::time::Duration;
 
-use chrono::Utc;
 use laravel::redis::Commands;
 
 const KEY_TTL_SECONDS: u64 = 172_800; // 2 days
@@ -26,7 +25,7 @@ pub struct OrderIdGenerator;
 impl OrderIdGenerator {
     /// Generate the next order id for today.
     pub async fn generate() -> laravel::Result<String> {
-        let date = Utc::now().format("%Y%m%d").to_string();
+        let date = crate::support::FormatHelper::today_compact();
         let key = crate::services::RedisService::key(&format!("order:counter:{date}"));
         let lock_key = crate::services::RedisService::key(&format!("order:counter:lock:{date}"));
 

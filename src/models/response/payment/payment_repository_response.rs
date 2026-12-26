@@ -19,7 +19,7 @@ pub async fn repository_payload(
         "mode": repository.mode.as_str(),
         "value": if include_credentials { Some(repository.value) } else { None },
         "payment_gateway": gateway,
-        "created_at": repository.created_at.map(|timestamp| timestamp.to_string()),
-        "updated_at": repository.updated_at.map(|timestamp| timestamp.to_string()),
+        "created_at": repository.created_at.map(crate::support::FormatHelper::format_timestamp),
+        "updated_at": repository.updated_at.map(crate::support::FormatHelper::format_timestamp),
     })
 }

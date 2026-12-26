@@ -113,11 +113,14 @@ pub async fn files(request: Request) -> Response {
 
     match list_log_files().await {
         Ok(list) => Json(list).into_response(),
-        Err(error) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(serde_json::json!({ "message": error })),
-        )
-            .into_response(),
+        Err(error) => {
+            tracing::error!(%error, "Failed to list log files");
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({ "message": error })),
+            )
+                .into_response()
+        }
     }
 }
 
@@ -132,6 +135,7 @@ pub async fn logs(request: Request) -> Response {
     let available = match list_log_files().await {
         Ok(list) => list,
         Err(error) => {
+            tracing::error!(%error, "Failed to list log files for log query");
             return (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 Json(serde_json::json!({ "message": error })),
@@ -194,6 +198,7 @@ pub async fn logs(request: Request) -> Response {
     let (contents, percent_scanned) = match read_log_tail(&path, selected_file.size).await {
         Ok(data) => data,
         Err(error) => {
+            tracing::error!(%error, file = %selected_file.identifier, "Failed to read log file");
             return (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 Json(serde_json::json!({ "message": error })),
@@ -320,6 +325,7 @@ pub async fn delete_file(Params(identifier): Params<String>, request: Request) -
     };
 
     if let Err(error) = tokio::fs::remove_file(&path).await {
+        tracing::error!(%error, file = %identifier, "Failed to delete log file");
         return (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(serde_json::json!({ "message": error.to_string() })),

@@ -7,13 +7,14 @@ use crate::http::controllers::admin::helpers::{
     failed, not_found, 
 };
 
-use crate::support::ApiResponse;
+use crate::support::{ApiResponse, LogHelper};
 
 pub async fn create_payment(request: Request) -> Response {
     let Some(project) = crate::services::ProjectService::from_request(&request).cloned() else {
         return ApiResponse::unauthorized(serde_json::json!("Unauthorized"), "Unauthorized", 401)
             .into_response();
     };
+    let ip = request.ip().to_string();
 
     let payload: serde_json::Value = request.json().unwrap_or(serde_json::Value::Null);
     let reference = payload
@@ -30,7 +31,18 @@ pub async fn create_payment(request: Request) -> Response {
     {
         Ok(Some(order)) => order,
         Ok(None) => return not_found("Order Not Found"),
-        Err(error) => return failed(&error.to_string()),
+        Err(error) => {
+            let message = error.to_string();
+            LogHelper::send_error_log(
+                &message,
+                &serde_json::json!({ "reference": reference }),
+                Some(project.id),
+                "error_create_payment",
+                &ip,
+            )
+            .await;
+            return ApiResponse::failed_simple(serde_json::json!(message), &message, 400).into_response();
+        }
     };
 
     match project.slug_enum() {
@@ -50,7 +62,22 @@ pub async fn create_payment(request: Request) -> Response {
                 Ok((_order, result)) => {
                     ApiResponse::success(result.to_api_payload(slug), "Success", 200).into_response()
                 }
-                Err(error) => failed(&error.message),
+                Err(error) => {
+                    LogHelper::send_error_log(
+                        &error.message,
+                        &serde_json::json!({ "reference": reference, "code": error.code }),
+                        Some(project.id),
+                        "error_create_payment",
+                        &ip,
+                    )
+                    .await;
+                    ApiResponse::failed_simple(
+                        serde_json::json!(error.message),
+                        &error.message,
+                        400,
+                    )
+                    .into_response()
+                }
             }
         }
         _ => failed("Undefined Project"),

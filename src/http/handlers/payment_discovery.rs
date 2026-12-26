@@ -25,8 +25,8 @@ impl From<PaymentCategory> for PaymentCategoryResponse {
             key: category.key,
             title: category.title,
             detail: category.detail,
-            created_at: category.created_at.map(|timestamp| timestamp.to_string()),
-            updated_at: category.updated_at.map(|timestamp| timestamp.to_string()),
+            created_at: category.created_at.map(crate::support::FormatHelper::format_timestamp),
+            updated_at: category.updated_at.map(crate::support::FormatHelper::format_timestamp),
         }
     }
 }
@@ -38,8 +38,8 @@ impl From<PaymentGateway> for PaymentGatewayResponse {
             key: gateway.key,
             name: gateway.name,
             description: gateway.description,
-            created_at: gateway.created_at.map(|timestamp| timestamp.to_string()),
-            updated_at: gateway.updated_at.map(|timestamp| timestamp.to_string()),
+            created_at: gateway.created_at.map(crate::support::FormatHelper::format_timestamp),
+            updated_at: gateway.updated_at.map(crate::support::FormatHelper::format_timestamp),
         }
     }
 }
@@ -63,8 +63,8 @@ impl From<PaymentMethodView> for PaymentMethodResponse {
             image_url,
             is_active: view.method.is_active,
             category,
-            created_at: view.method.created_at.map(|timestamp| timestamp.to_string()),
-            updated_at: view.method.updated_at.map(|timestamp| timestamp.to_string()),
+            created_at: view.method.created_at.map(crate::support::FormatHelper::format_timestamp),
+            updated_at: view.method.updated_at.map(crate::support::FormatHelper::format_timestamp),
         }
     }
 }

@@ -24,6 +24,12 @@ fn snap_success() -> Response {
 
 /// The SNAP error body, with its HTTP status.
 fn snap_error(code: &str, message: &str, status: u16) -> Response {
+    tracing::error!(
+        response_code = code,
+        http_status = status,
+        message,
+        "Paprika callback rejected"
+    );
     let status = laravel::http::StatusCode::from_u16(status).unwrap_or(laravel::http::StatusCode::BAD_REQUEST);
 
     (
