@@ -7,6 +7,7 @@ use crate::routes;
 pub fn configure() -> ApplicationBuilder {
     Application::configure()
         .with_config(crate::config::register)
+        .with_logging(crate::config::logging::attach_layer)
         .with_services(|app| {
             // The bearer-token guard the backoffice routes authenticate with.
             app.singleton(|_| async { Ok::<_, laravel::Error>(crate::http::sanctum_guard::SanctumGuard) });
