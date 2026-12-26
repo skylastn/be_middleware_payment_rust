@@ -15,7 +15,11 @@ pub fn routes(route: &mut Router) {
     // The shell answers the login page, the dashboard, and every admin
     // resource page; the React router decides what to render.
     route.get("/login", backoffice_shell);
-    route.post("/logout", logout);
+    // `log_viewer_token` is issued unencrypted by `/api/login/verify-otp`, so
+    // skip `EncryptCookies` here so logout can read and revoke it.
+    route
+        .post("/logout", logout)
+        .without_middleware::<laravel::cookie::EncryptCookies>();
     route.get("/dashboard", backoffice_shell);
     route.get("/admin/{resource}", backoffice_shell);
     route.get("/admin/{resource}/create", backoffice_shell);
@@ -24,6 +28,30 @@ pub fn routes(route: &mut Router) {
 
     // Vite's built assets.
     route.get("/build/{path}", built_asset);
+
+    // Log viewer API compatible with the backoffice UI (`opcodesio/log-viewer`).
+    // `log_viewer_token` is issued unencrypted by the `/api` login route, so skip
+    // `EncryptCookies` (and `PreventRequestForgery`, since auth is Bearer/token cookie).
+    route
+        .prefix("/log-viewer/api")
+        .without_middleware::<laravel::cookie::EncryptCookies>()
+        .without_middleware::<laravel::http::middleware::PreventRequestForgery>()
+        .group(|route| {
+            route.get("/files", crate::http::handlers::log_viewer::files);
+            route.get("/logs", crate::http::handlers::log_viewer::logs);
+            route.post(
+                "/files/{identifier}/clear-cache",
+                crate::http::handlers::log_viewer::clear_cache,
+            );
+            route.delete(
+                "/files/{identifier}",
+                crate::http::handlers::log_viewer::delete_file,
+            );
+            route.get(
+                "/files/{identifier}/download",
+                crate::http::handlers::log_viewer::download_file,
+            );
+        });
 }
 
 /// `POST /logout`: revoke the cookie-backed backoffice token and clear it.

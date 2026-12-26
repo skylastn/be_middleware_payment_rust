@@ -7,6 +7,8 @@ mod common;
 mod access;
 #[path = "feature/admin/auth.rs"]
 mod auth;
+#[path = "feature/admin/log_viewer.rs"]
+mod log_viewer;
 #[path = "feature/admin/payment_config.rs"]
 mod payment_config;
 #[path = "feature/admin/payment_resources.rs"]

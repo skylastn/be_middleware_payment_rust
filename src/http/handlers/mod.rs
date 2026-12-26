@@ -5,6 +5,7 @@ pub mod bank_agi;
 pub mod callback;
 pub mod internal_tools;
 pub mod client_payment;
+pub mod log_viewer;
 pub mod order;
 pub mod paprika_callback;
 pub mod payout;

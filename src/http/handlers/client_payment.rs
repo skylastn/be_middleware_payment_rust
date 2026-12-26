@@ -141,14 +141,14 @@ async fn create_payment_inner(project: &Project, payload: &serde_json::Value) ->
     };
 
     match project.slug_enum() {
-        ProjectSlug::Duitku
+        slug @ (ProjectSlug::Duitku
         | ProjectSlug::Spnpay
         | ProjectSlug::Stripe
         | ProjectSlug::Paprika
-        | ProjectSlug::BankAgi => {
-            match gateway::create_order_payment(project.slug_enum(), project, payload, &order).await {
+        | ProjectSlug::BankAgi) => {
+            match gateway::create_order_payment(slug, project, payload, &order).await {
                 Ok((_order, creation)) => Ok(ApiResponse::success(
-                    serde_json::json!(creation),
+                    creation.to_api_payload(slug),
                     "Success",
                     200,
                 )

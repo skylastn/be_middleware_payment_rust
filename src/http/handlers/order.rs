@@ -162,14 +162,17 @@ pub async fn store(request: Request) -> Response {
         .into_response();
     }
 
-    let result = gateway::create_order(project.slug_enum(), &project, &payload).await;
+    let slug = project.slug_enum();
+    let result = gateway::create_order(slug, &project, &payload).await;
 
     if let Some(lock_key) = &lock_key {
         let _ = crate::services::RedisService::unlock(lock_key).await;
     }
 
     match result {
-        Ok((_order, creation)) => ApiResponse::success(serde_json::json!(creation), "Success", 200).into_response(),
+        Ok((_order, creation)) => {
+            ApiResponse::success(creation.to_api_payload(slug), "Success", 200).into_response()
+        }
         Err(error) => failed_with_code(&error.message, error.code),
     }
 }

@@ -34,13 +34,13 @@ pub async fn create_payment(request: Request) -> Response {
     };
 
     match project.slug_enum() {
-        crate::enums::ProjectSlug::Duitku
+        slug @ (crate::enums::ProjectSlug::Duitku
         | crate::enums::ProjectSlug::Spnpay
         | crate::enums::ProjectSlug::Stripe
         | crate::enums::ProjectSlug::Paprika
-        | crate::enums::ProjectSlug::BankAgi => {
+        | crate::enums::ProjectSlug::BankAgi) => {
             match crate::services::payment::gateway::create_order_payment(
-                project.slug_enum(),
+                slug,
                 &project,
                 &payload,
                 &order,
@@ -48,7 +48,7 @@ pub async fn create_payment(request: Request) -> Response {
             .await
             {
                 Ok((_order, result)) => {
-                    ApiResponse::success(serde_json::json!(result), "Success", 200).into_response()
+                    ApiResponse::success(result.to_api_payload(slug), "Success", 200).into_response()
                 }
                 Err(error) => failed(&error.message),
             }

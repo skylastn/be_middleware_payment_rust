@@ -29,6 +29,35 @@ async fn logout_clears_cookie_and_redirects_to_login(_app: Application) {
 }
 
 #[laravel::test]
+async fn logout_revokes_plaintext_log_viewer_token_cookie(_app: Application) -> laravel::Result<()> {
+    let email = format!("logout-{}@example.test", app::support::FormatHelper::random_string(8));
+    let user = laravel::model::create!(app::models::User {
+        name: String::from("Logout Tester"),
+        email,
+        password: String::from("$2y$10$92IXUNpkjO0rOQ5byMi.Ye4oKoEa3Ro9llC/.og/at2.uheWG/igi"),
+        role: app::enums::UserRole::Admin,
+        access_role_id: None,
+        email_verified_at: None,
+        remember_token: None,
+    })
+    .await?;
+    let (token, _expires_at) = app::services::TokenService::issue_backoffice_token(&user, 60).await?;
+    assert!(app::services::TokenService::find_valid(&token).await?.is_some());
+
+    let response = _app
+        .post("/logout")
+        .header("Cookie", format!("log_viewer_token={token}"))
+        .await;
+    response.assert_redirect_to("/login");
+
+    assert!(
+        app::services::TokenService::find_valid(&token).await?.is_none(),
+        "expected logout to revoke the plaintext log_viewer_token cookie"
+    );
+    Ok(())
+}
+
+#[laravel::test]
 async fn every_backoffice_page_serves_the_shell(_app: Application) {
     for path in [
         "/login",
