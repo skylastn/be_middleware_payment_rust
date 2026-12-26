@@ -115,3 +115,30 @@ async fn smtp_default_mailer_boots_and_sends_over_plain_smtp() {
     assert!(transcript.iter().any(|l| l.contains("Your code is 123456")));
     assert!(!transcript.iter().any(|l| l.to_ascii_lowercase().starts_with("bcc:")));
 }
+
+#[tokio::test]
+async fn production_trust_hosts_allows_loopback_health_checks_and_blocks_foreign_hosts() {
+    let app = app::configure()
+        .for_testing(env!("CARGO_MANIFEST_DIR"))
+        .with_env("APP_ENV", "production")
+        .with_env("APP_URL", "https://payment.example.com")
+        .with_env("MAIL_MAILER", "log")
+        .create();
+
+    app.get("/api/version")
+        .header("host", "127.0.0.1:2011")
+        .await
+        .assert_ok();
+    app.get("/up")
+        .header("host", "localhost:8000")
+        .await
+        .assert_ok();
+    app.get("/api/version")
+        .header("host", "payment.example.com")
+        .await
+        .assert_ok();
+    app.get("/api/version")
+        .header("host", "evil.example.com")
+        .await
+        .assert_status(400);
+}

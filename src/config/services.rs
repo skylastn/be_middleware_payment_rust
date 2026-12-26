@@ -53,6 +53,11 @@ pub struct Services {
     /// (`TRUSTED_PROXIES`, matching PHP's `config/trustedproxy.php`).
     #[env("TRUSTED_PROXIES", default = "*")]
     pub trusted_proxies_raw: String,
+    /// Optional comma-separated list of trusted `Host` header patterns
+    /// (`TRUSTED_HOSTS`). When unset, trusts the `APP_URL` host, its subdomains,
+    /// `127.0.0.1`, and `localhost` (so container health checks work in production).
+    #[env("TRUSTED_HOSTS")]
+    pub trusted_hosts_raw: Option<String>,
 }
 
 impl Services {
@@ -79,6 +84,41 @@ impl Services {
             .filter(|entry| !entry.is_empty())
             .map(str::to_owned)
             .collect()
+    }
+
+    /// Trusted `Host` patterns for `TrustHosts` middleware in non-local envs.
+    pub fn trusted_hosts(&self, app_url: &str) -> Vec<String> {
+        if let Some(raw) = &self.trusted_hosts_raw {
+            let configured: Vec<String> = raw
+                .split(',')
+                .map(str::trim)
+                .filter(|entry| !entry.is_empty())
+                .map(str::to_owned)
+                .collect();
+            if !configured.is_empty() {
+                return configured;
+            }
+        }
+
+        let mut hosts = Vec::new();
+        if let Ok(parsed) = url::Url::parse(app_url)
+            && let Some(host) = parsed.host_str()
+        {
+            let lower = host.to_ascii_lowercase();
+            hosts.push(lower.clone());
+            let is_ip = host.starts_with('[') || host.parse::<std::net::IpAddr>().is_ok();
+            if !is_ip && lower != "localhost" {
+                hosts.push(format!("*.{lower}"));
+            }
+        }
+
+        for local in ["127.0.0.1", "localhost"] {
+            if !hosts.iter().any(|existing| existing == local) {
+                hosts.push(local.to_owned());
+            }
+        }
+
+        hosts
     }
 }
 

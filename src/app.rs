@@ -29,12 +29,17 @@ pub fn configure() -> ApplicationBuilder {
             routing.web(routes::web::routes).api(routes::api::routes).health("/up");
         })
         .with_middleware(|middleware, config| {
+            let services = config.section::<crate::config::services::Services>();
             // Trust reverse-proxy headers according to `TRUSTED_PROXIES` (matching PHP).
-            let proxies = config
-                .section::<crate::config::services::Services>()
-                .trusted_proxies();
+            let proxies = services.trusted_proxies();
             if let Err(error) = middleware.try_trust_proxies(&proxies) {
                 tracing::warn!("invalid TRUSTED_PROXIES entry; leaving proxy trust unset: {error}");
+            }
+            // Allow `APP_URL` (+ subdomains) plus loopback hosts so local container
+            // health checks (`127.0.0.1` / `localhost`) pass `TrustHosts` in production.
+            let hosts = services.trusted_hosts(&config.app.url);
+            if !hosts.is_empty() {
+                middleware.trust_hosts(hosts);
             }
             // Answer preflight requests and add the headers of `config/cors.php`.
             middleware.global.append(laravel::http::middleware::HandleCors::default());

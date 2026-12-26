@@ -55,3 +55,30 @@ fn trusted_proxies_none_and_false_disable_proxy_trust() {
     let disabled = services(&Env::from_iter([("TRUSTED_PROXIES", "FALSE")]));
     assert!(disabled.trusted_proxies().is_empty());
 }
+
+#[test]
+fn trusted_hosts_allows_app_url_and_loopback_and_honors_override() {
+    let defaults = Services::default();
+    assert_eq!(
+        defaults.trusted_hosts("https://payment.example.com"),
+        vec![
+            "payment.example.com",
+            "*.payment.example.com",
+            "127.0.0.1",
+            "localhost",
+        ]
+    );
+    assert_eq!(
+        defaults.trusted_hosts("http://10.0.0.5:8000"),
+        vec!["10.0.0.5", "127.0.0.1", "localhost"]
+    );
+
+    let custom = services(&Env::from_iter([(
+        "TRUSTED_HOSTS",
+        " api.example.com , 127.0.0.1 ",
+    )]));
+    assert_eq!(
+        custom.trusted_hosts("https://payment.example.com"),
+        vec!["api.example.com", "127.0.0.1"]
+    );
+}
